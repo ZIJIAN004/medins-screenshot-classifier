@@ -60,6 +60,11 @@ def page_background(rgb) -> int:
 
 
 def watermark_score(image) -> float:
+    return float(watermark_mask(image).mean())
+
+
+def watermark_mask(image):
+    """Boolean mask of watermark stroke pixels (faint gray thin strokes on white)."""
     import numpy as np
     from scipy import ndimage
     rgb = np.asarray(image.convert("RGB")).astype(np.int16)
@@ -73,8 +78,7 @@ def watermark_score(image) -> float:
     vline = ndimage.binary_opening(band, np.ones((25, 1)))
     near_dark = ndimage.minimum_filter(lum, 5) < 200
     near_white = ndimage.maximum_filter(lum, 5) >= 246
-    strokes = band & ~flat & ~hline & ~vline & ~near_dark & near_white
-    return float(strokes.mean())
+    return band & ~flat & ~hline & ~vline & ~near_dark & near_white
 
 
 def has_watermark(image) -> bool:

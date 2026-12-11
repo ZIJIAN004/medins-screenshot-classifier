@@ -1,0 +1,69 @@
+"""Parser regressions on MinerU output shapes seen in real screenshots (values here are made up)."""
+from types import SimpleNamespace
+
+from medins.extract import extract
+
+PHONE = SimpleNamespace(device="phone", form="short", pc_page="")
+PC_INFO = SimpleNamespace(device="pc", form="pc", pc_page="info")
+PC_HOME = SimpleNamespace(device="pc", form="pc", pc_page="home")
+
+
+def row(info):
+    t = info["tables"][0]
+    return [{h: v for h, v in zip(t["headers"], r) if v} for r in t["rows"]]
+
+
+def test_pc_unit_suffix_and_merged_label_cell():
+    md = ('<table><tr><td rowspan=1 colspan=1>医保账户余额 (单位：元)</td><td>0.00</td><td>缴费基数 (单位：元)</td><td>0.00</td></tr>'
+          '<tr><td rowspan=2 colspan=1>缴费总数 (单位：元)单位缴纳 (单位：元)</td><td>480.00</td><td>个人缴纳 (单位：元)</td><td>60.00</td></tr>'
+          '<tr><td>0.00</td><td>参保时间</td><td>20091201</td></tr></table>')
+    r = row(extract(md, PC_INFO))[0]
+    assert r == {"医保账户余额": "0.00", "缴费基数": "0.00", "缴费总数": "480.00", "个人缴纳": "60.00", "单位缴纳": "0.00",
+                 "参保时间": "2009-12-01"}
+
+
+def test_list_label_column_then_value_column_with_stray_line_and_dropped_label():
+    md = ("# 参保记录查询\n\n## I示例省示例市本级\n\n单位名称\n\n参保险种\n\n参保状态\n\n本次参保日期\n\n查看详情\n\n示例大学\n\n"
+          "城乡居民基本医疗保险\n\n暂停参保\n\n2019-10-23\n\n## I示例省示例市本级\n\n参保险种\n\n参保状态\n\n本次参保日期\n\n"
+          "示例大学\n\n城乡居民基本医疗保险\n\n正常参保\n\n2021-10-27\n")
+    rows = row(extract(md, PHONE))
+    assert rows[0] == {"参保地": "示例省示例市本级", "参保单位名称": "示例大学", "参保险种": "城乡居民基本医疗保险",
+                       "参保状态": "暂停参保", "参保时间": "2019-10-23"}
+    assert rows[1]["参保单位名称"] == "示例大学" and rows[1]["参保状态"] == "正常参保" and rows[1]["参保时间"] == "2021-10-27"
+
+
+def test_insurance_query_aliases_and_value_before_label():
+    md = ("## 参保查询\n\n# 城乡居民基本医疗保险\n\n0.00职工医保个人账户余额(元)\n\n## I参保信息\n\n参保单位 示例大学  \n"
+          "参保时间 20211027  \n参保状态 正常参保  \n缴费总数 320.00元  \n个人缴费 270.00000000元\n")
+    info = extract(md, PHONE)
+    assert info["page_type"] == "app_insurance_query"
+    r = row(info)[0]
+    assert r["个人缴纳"] == "270.00" and r["缴费总数"] == "320.00" and r["医保账户余额"] == "0.00"
+    assert r["参保时间"] == "2021-10-27" and r["参保险种"] == "城乡居民基本医疗保险"
+
+
+def test_home_page_is_not_a_list_page():
+    md = ("CHS·国家医保服务平台\n\n医保码 （医保电子凭证）\n\n示例区\n\n医保钱包额度 (元)\n\n职工医保个人账户余额 (元)\n\n"
+          "****\n\n参保记录查询\n\n首页\n")
+    info = extract(md, PHONE)
+    assert info["page_type"] == "app_home"
+    assert row(info)[0] == {"参保地": "示例区"}
+
+
+def test_query_failed_detail_drops_watermark_digits():
+    md = "<!-- image-->  \n查询失败\n\n## 查询失败原因\n\n请求获取示例医保数据返回失败：未查询到相关信息 2319\n"
+    info = extract(md, PHONE)
+    assert info["status"]["page"] == "query_failed"
+    assert info["status"]["detail"] == "请求获取示例医保数据返回失败：未查询到相关信息"
+    assert info["tables"] == []
+
+
+def test_pc_home_refresh_icon_not_in_button_text():
+    info = extract("## 获取信息失败\n## Q点击重新获取\n", PC_HOME)
+    assert info["status"]["page"] == "fetch_failed"
+    assert info["raw"] == [{"获取信息失败": "获取信息失败", "点击重新获取": "点击重新获取"}]
+
+
+def test_short_list_page_detected_by_view_details():
+    md = "## I示例省示例市\n\n单位名称 示例社区\n\n参保险种 城乡居民基本医疗保险\n\n## 查看详情\n"
+    assert extract(md, PHONE)["page_type"] == "app_record_list"

@@ -1,0 +1,98 @@
+"""Turn one screenshot into the pieces that get sent to OCR.
+
+    prep = prepare(image)   # -> Prepared(device, form, watermark, pc_page, parts=[Part(name, image, cut)], ...)
+
+  phone (short / card / long / other):
+    long             -> cut into cards at the gray separator bands (on the original pixels, before any cleanup);
+                        no card found -> the whole page
+    short / card     -> the whole page
+    watermark found  -> every part gets its watermark strokes painted white (watermark text otherwise leaks into
+                        values or makes MinerU drop whole blocks); watermark_image() renders the watermark alone
+  pc:
+    info page        -> one part per section (title + table); "_cut" when the table runs off the bottom
+    home page        -> the "获取信息失败" toast and the "点击重新获取" button
+    unknown          -> the whole page
+  skip (< 300 px)    -> no parts
+"""
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass, field
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+
+from .classify_screens import classify, has_watermark, watermark_mask
+from .split_cards import find_cards
+from .split_pc import PAD, plan
+
+
+@dataclass
+class Part:
+    name: str
+    image: Image.Image
+    cut: bool = False
+
+    def png(self) -> bytes:
+        buf = io.BytesIO()
+        self.image.save(buf, "PNG")
+        return buf.getvalue()
+
+
+@dataclass
+class Prepared:
+    device: str            # phone / pc / skip
+    form: str              # short / long / card / pc / other / skip
+    watermark: bool = False
+    pc_page: str = ""      # home / info / unknown (pc only)
+    parts: list[Part] = field(default_factory=list)
+
+
+def remove_watermark(image: Image.Image) -> Image.Image:
+    """Paint the watermark strokes (and a 1 px rim of their anti-aliasing) white; everything else untouched."""
+    rgb = np.asarray(image.convert("RGB")).copy()
+    mask = ndimage.binary_dilation(watermark_mask(image), np.ones((3, 3)))
+    lum = rgb.mean(2)
+    mask &= (lum >= 215) & ((rgb.max(2).astype(int) - rgb.min(2)) < 25)  # never touch real text or colored UI
+    rgb[mask] = 255
+    return Image.fromarray(rgb)
+
+
+def watermark_image(image: Image.Image, scale: float = 0.5) -> Image.Image:
+    """The watermark alone, dark on white, darkness graded by the original gray level (reads far better in OCR
+    than a hard black/white stroke mask), downscaled to half size."""
+    rgb = np.asarray(image.convert("RGB")).astype(float)
+    lum, spread = rgb.mean(2), rgb.max(2) - rgb.min(2)
+    near = ndimage.binary_dilation(watermark_mask(image), np.ones((5, 5)))
+    band = near & (spread < 25) & (lum >= 215) & (lum < 250)
+    out = np.where(band, 255 - np.clip((250 - lum) / 35, 0, 1) * 255, 255).astype(np.uint8)
+    out = Image.fromarray(out)
+    return out.resize((max(1, int(out.width * scale)), max(1, int(out.height * scale))), Image.LANCZOS)
+
+
+def prepare(image: Image.Image) -> Prepared:
+    image = image.convert("RGB")
+    form = classify(*image.size)
+    if form == "skip":
+        return Prepared("skip", "skip")
+    if form == "pc":
+        rgb = np.asarray(image).astype(np.int16)
+        page, regions = plan(rgb)
+        prep = Prepared("pc", "pc", pc_page=page)
+        for name, (top, bottom, left, right) in regions:
+            box = (max(left - PAD, 0), max(top - PAD, 0), min(right + PAD, image.width), min(bottom + PAD, image.height))
+            prep.parts.append(Part(name, image.crop(box), cut=name.endswith("_cut")))
+        if not prep.parts:
+            prep.parts.append(Part("page", image))
+        return prep
+    prep = Prepared("phone", form, watermark=has_watermark(image))
+    if form == "long":
+        cards, _ = find_cards(np.asarray(image).astype(np.int16))
+        prep.parts = [Part(f"card{k}", image.crop((0, top, image.width, bottom))) for k, (top, bottom) in enumerate(cards, 1)]
+    if not prep.parts:
+        prep.parts = [Part("page", image)]
+    if prep.watermark:
+        for part in prep.parts:
+            part.image = remove_watermark(part.image)
+    return prep
