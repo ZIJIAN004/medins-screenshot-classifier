@@ -16,6 +16,10 @@ of pixels that are such strokes: gray (channel spread < 25), luminance in [225, 
 near dark text (antialiased glyph edges), not part of a 7x7 flat gray block (backgrounds, shadows) and not on a
 25-px horizontal/vertical run (dividers, dashed lines). On the 2026-12 set (55 + 1 PC) watermarked images score
 0.0134-0.0196, clean ones 0.0000-0.0071 (colorful home pages are the clean max); threshold 0.010.
+A page under a semi-transparent modal mask (dropdown open) has its white background at ~102 and the strokes at
+95-101, so the absolute bands miss them: when the page background is in [60, 200) the image is first scaled by
+255/background. Two such real pages score 0.0121 / 0.0165; pages dimmed x0.4 synthetically score 0.0149-0.0187
+with a watermark and 0.0007-0.0078 without (the clean max is again a home page).
 
 Usage: python -m medins.classify_screens <dir> [--list]   (prints counts; --list also prints class, watermark, size, path)
 """
@@ -30,6 +34,7 @@ PC_MIN_WIDTH = 1400
 SHORT_MIN, LONG_MIN = 2.0, 2.4
 SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 WATERMARK_THRESHOLD = 0.010
+DIM_MIN, DIM_MAX = 60, 200  # page background in this range = dimmed by a modal mask (seen: 102)
 
 
 def classify(width: int, height: int) -> str:
@@ -45,10 +50,22 @@ def classify(width: int, height: int) -> str:
     return "other"
 
 
+def page_background(rgb) -> int:
+    """Most common luminance among gray pixels (the page background); 255 if the page is not mostly gray."""
+    import numpy as np
+    gray = (rgb.max(2) - rgb.min(2)) < 25
+    if gray.mean() < 0.3:
+        return 255
+    return int(np.argmax(np.bincount(rgb.mean(2)[gray].astype(int), minlength=256)))
+
+
 def watermark_score(image) -> float:
     import numpy as np
     from scipy import ndimage
     rgb = np.asarray(image.convert("RGB")).astype(np.int16)
+    bg = page_background(rgb)
+    if DIM_MIN <= bg < DIM_MAX:  # page under a semi-transparent modal mask: scale the background back to white
+        rgb = np.clip(rgb * (255.0 / bg), 0, 255).astype(np.int16)
     lum = rgb.mean(2)
     band = ((rgb.max(2) - rgb.min(2)) < 25) & (lum >= 225) & (lum < 246)
     flat = ndimage.binary_opening(band, np.ones((7, 7)))
