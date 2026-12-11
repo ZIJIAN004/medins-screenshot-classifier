@@ -2,7 +2,6 @@
 
     info = extract(md, prep, wm_identity)   # md: Markdown of all parts of one screenshot, joined
     vote_watermark([md, ...])               # identity read from the watermark-only images of one person
-    vote_identity(...) / fill_masked(...)   # one identity per person, voted over all sources; masked values follow it
 
 Field filtering follows schema/page_types.json: a standard column is kept only if that page type maps a field to it.
 Values are normalized with medins.normalize (dates, amounts, ID numbers; 医保账户余额 kept as shown).
@@ -261,59 +260,3 @@ def vote_watermark(mds: list[str]) -> dict:
     top = lambda c: c.most_common(1)[0][0] if c and c.most_common(1)[0][1] >= 2 else ""
     return {"name": top(names), "phone": top(phones), "id_last4": top(last4)}
 
-
-IDENTITY_KEYS = ("name", "phone", "id_last4")
-INPUT_WEIGHT = 2  # the name / phone the person was submitted under
-
-
-def vote_identity(given: dict, wm_mds: list[str], bodies: list[dict]) -> tuple[dict, dict]:
-    """One name / phone / id_last4 per person. Votes: the submitted name / phone (INPUT_WEIGHT each), every watermark
-    image's own reading (1 each), every page body that shows the value unmasked (1 each). Masked values ("王*航",
-    "320***********2119") are easily misread, so they do not vote while any unmasked source exists; they are corrected
-    to the result instead (fill_masked). Only when a field has no unmasked source do the masked readings vote among
-    themselves (for id_last4 the 4 visible digits). Ties go to the submitted value, then to the first seen.
-    Returns (identity, votes) where votes maps field -> {value: weight}."""
-    main = {k: Counter() for k in IDENTITY_KEYS}
-    masked = {k: Counter() for k in IDENTITY_KEYS}
-    for k in ("name", "phone"):
-        if given.get(k):
-            main[k][given[k]] += INPUT_WEIGHT
-    for md in wm_mds:
-        one = vote_watermark([md])
-        for k in IDENTITY_KEYS:
-            if one[k]:
-                main[k][one[k]] += 1
-    for b in bodies:
-        name, idno = b.get("name", ""), b.get("id", "")
-        if name:
-            (masked if "*" in name else main)["name"][name] += 1
-        last4 = b.get("id_last4", "")
-        if last4:
-            (masked if "*" in idno else main)["id_last4"][last4] += 1
-    out, votes = {}, {}
-    for k in IDENTITY_KEYS:
-        c = main[k] if main[k] else masked[k]
-        if k == "name":
-            c = Counter({v: n for v, n in c.items() if "*" not in v})  # a masked-only name cannot be the result
-        votes[k] = dict(c)
-        if not c:
-            out[k] = ""
-            continue
-        best = max(c.values())
-        tied = [v for v in c if c[v] == best]
-        out[k] = given.get(k) if given.get(k) in tied else tied[0]
-    return out, votes
-
-
-def fill_masked(shown: str, voted: str) -> str | None:
-    """Rewrite the visible (non-*) characters of a shown value from the voted one, keeping the * positions.
-    Names align position by position (same length required); IDs align at the tail (voted is the last 4).
-    Returns None when the two cannot be aligned."""
-    if not shown or not voted:
-        return shown
-    if len(voted) == 4 and len(shown) >= 4 and re.fullmatch(r"[\dXx*]+", shown):  # ID vs id_last4
-        tail = "".join(a if a == "*" else b for a, b in zip(shown[-4:], voted))
-        return shown[:-4] + tail
-    if len(shown) != len(voted):
-        return None
-    return "".join(a if a == "*" else b for a, b in zip(shown, voted))
