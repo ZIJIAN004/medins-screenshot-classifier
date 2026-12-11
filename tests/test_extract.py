@@ -131,3 +131,12 @@ def test_truncated_area_kept_whole():
     from medins.extract import region_after_title
     assert region_after_title("## 参保查询苏州市市..", "参保查询") == "苏州市市.."
     assert region_after_title("## 参保查询示例工业.", "参保查询") == "示例工业."
+
+
+def test_record_card_vs_other_white_cards():
+    from medins.extract import is_record_card
+    assert is_record_card("## I江苏省示例市市本级")  # MinerU kept only the card title
+    assert is_record_card("<table><tr><td>参保险种</td><td>城乡居民基本医疗保险</td></tr></table>")
+    assert is_record_card("查看详情")
+    assert not is_record_card("# □ □正 CS中国医疗保障\n\n每隔1分钟自动刷新(9s)\n\n参保地\n\n示例工业园区")  # 医保码 barcode card
+    assert not is_record_card("<!-- image-->\n\n修改密码\n\n<!-- image-->\n\n授权管理")  # 医保码 menu card

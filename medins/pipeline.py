@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from .extract import HEADERS, MAPPING, clean_md, detect_page, extract, region_after_title, vote_watermark
+from .extract import HEADERS, MAPPING, clean_md, detect_page, extract, is_record_card, region_after_title, vote_watermark
 from .identity import apply_vote, person_vote
 from .mineru import MinerUAgent
 
@@ -135,7 +135,9 @@ class Runner:
         n_parts, as_cards = len(parts), False
         if prep.get("whole_png"):  # a short page sent as separate cards
             seen = detect_page("\n\n".join(mds), SimpleNamespace(**prep)) if failed < n_parts else "failed"
-            as_cards = seen in ("app_record_list", "")  # a card may lack "查看详情": cards are a list unless shown otherwise
+            # a list only if some card looks like a record card; white cards of another page (医保码: barcode card +
+            # menu, its blue 医保码 card was never cut out) go back to whole-page OCR
+            as_cards = seen in ("app_record_list", "") and any(is_record_card(md) for md in mds)
         if prep.get("whole_png") and not as_cards:
             # the cards are another page (query failed, 医保码 ...) or none came back: OCR the whole page
             try:

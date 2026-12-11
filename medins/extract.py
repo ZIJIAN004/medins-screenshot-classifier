@@ -97,6 +97,19 @@ def detect_page(md: str, prep) -> str:
     return ""
 
 
+RECORD_LABELS = {f["label"] for f in MAPPING["page_types"]["app_record_list"]["fields"] if not f["label"].startswith("<")}
+
+
+def is_record_card(md: str) -> bool:
+    """A card of 参保记录查询: shows 查看详情, a record label (单位名称 / 参保险种 ...), or an area as its title
+    ("江苏省徐州市市本级": MinerU sometimes returns only the title). Eval: 26 of 26 whole-screen list pages have such a
+    card; the white cards of the 医保码 page (barcode + 参保地, the menu) have none."""
+    if "查看详情" in flat(md):
+        return True
+    return any(kind == "region" or (kind == "kv" and lab in RECORD_LABELS)
+               for kind, lab, _ in rules.pairs(rules.tokens(clean_md(md)), rules.P_LABELS))
+
+
 def lines(md: str) -> list[str]:
     out = []
     for line in re.sub(r"<[^>]+>", "\n", md.replace("\\*", "*")).splitlines():
