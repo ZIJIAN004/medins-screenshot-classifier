@@ -26,7 +26,7 @@ from PIL import Image
 from scipy import ndimage
 
 from .classify_screens import DIM_MAX, DIM_MIN, classify, has_watermark, page_background, watermark_mask
-from .home_card import dash_rows
+from .home_card import dash_rows, value_dashes
 from .split_cards import edge_cuts, find_cards
 from .split_pc import PAD, plan
 
@@ -57,8 +57,13 @@ class Prepared:
     whole: Image.Image | None = None
     # phone short page: rows of the 医保码 card showing a bare dash (medins.home_card; used on the App home page)
     dash_rows: dict | None = None
+    # phone short page: which value cell of the 参保查询 card shows a bare dash (medins.home_card.value_dashes)
+    value_dashes: dict | None = None
+    # phone short page: the title bar row (title + area picker), OCR'd alone when the whole page lost the picker
+    title_bar: Image.Image | None = None
 
 
+TITLE_BAR = (0.12, 0.25)  # title bar row of a phone page, as fractions of the width from the top
 WM_REACH = 13  # px around detected watermark strokes taken as watermark when faint gray
 WM_INK_MAX = 40   # darker than the local background by more than this = real text, not watermark (was lum < 215 on white)
 WM_INK_FULL = 35  # this much darker than the local background is drawn black
@@ -159,6 +164,9 @@ def prepare(image: Image.Image) -> Prepared:
             sent, pieces = (lambda piece: piece is not None), cut["segments"]
         if form == "short":
             prep.dash_rows = dash_rows(rgb)
+            prep.value_dashes = value_dashes(rgb)
+            w = image.width  # title bar: 0.12-0.25 W from the top (9 of 9 eval 参保查询 / 查询失败 pages)
+            prep.title_bar = image.crop((0, int(TITLE_BAR[0] * w), w, int(TITLE_BAR[1] * w)))
         prep.card_cut = {"top": cut["top"] is not None, "bottom": cut["bottom"] is not None,
                          "top_sent": sent(cut["top"]), "bottom_sent": sent(cut["bottom"]), "pieces": pieces}
     if not prep.parts:

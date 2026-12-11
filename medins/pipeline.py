@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from .extract import HEADERS, MAPPING, detect_page, extract, vote_watermark
+from .extract import HEADERS, MAPPING, clean_md, detect_page, extract, region_after_title, vote_watermark
 from .identity import apply_vote, person_vote
 from .mineru import MinerUAgent
 
@@ -62,9 +62,13 @@ def prepare_one(data: bytes) -> dict:
     whole_png = b""
     if prep.whole is not None:  # short page cut into cards: kept in case the cards are not a record list
         buf = io.BytesIO(); prep.whole.save(buf, "PNG"); whole_png = buf.getvalue()
+    title_png = b""
+    if prep.title_bar is not None:
+        buf = io.BytesIO(); prep.title_bar.save(buf, "PNG"); title_png = buf.getvalue()
     return {"device": prep.device, "form": prep.form, "watermark": prep.watermark, "pc_page": prep.pc_page,
             "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut) for p in prep.parts], "wm_png": wm_png,
-            "whole_png": whole_png, "dash_rows": prep.dash_rows}
+            "whole_png": whole_png, "dash_rows": prep.dash_rows, "value_dashes": prep.value_dashes,
+            "title_png": title_png}
 
 
 class Runner:
@@ -141,6 +145,15 @@ class Runner:
                 mds, failed, errors = [], 1, [repr(e)[:200]]
             n_parts, prep = 1, {**prep, "card_cut": {}}
             source["parts"] = 1
+        if prep.get("title_png") and failed < n_parts:
+            # 参保查询 / 查询失败 page whose area picker (white on the blue title bar) the whole page lost: OCR the bar
+            joined = "\n\n".join(mds)
+            if (detect_page(joined, SimpleNamespace(**prep)) in ("app_insurance_query", "app_query_failed")
+                    and not region_after_title(clean_md(joined), "参保查询")):
+                try:
+                    mds = [self._parse(prep["title_png"], f"{img.file}_title.png")] + mds
+                except Exception as e:
+                    errors.append(repr(e)[:200])
         if self.keep_markdown:
             entry["markdown"] = mds
         if failed == n_parts:  # nothing came back: say so instead of calling the page "not a data page"
@@ -149,7 +162,7 @@ class Runner:
                          identity=dict(EMPTY_ID), tables=[], raw=[])
             return entry
         try:
-            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows")})
+            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes")})
             if as_cards:
                 view.form = "card"  # record-list cards, read like the cards of a long screenshot
             info = extract("\n\n".join(mds), view, wm)

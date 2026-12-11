@@ -100,3 +100,34 @@ def test_home_balance_second_value_and_unread():
     md = HOME_HEAD + "医保钱包额度 (元)\n\n职工医保个人账户余额 (元)\n\n12.50\n\n扫一扫\n"
     assert _home(md, {"upper": True, "lower": False}) == ("12.50", [])  # the wallet shows the dash
     assert _home(md, {"upper": False, "lower": False}) == ("", ["value_unread"])  # one value, owner unknown
+
+
+QUERY_MD = ("## 参保查询\n\n<!-- image-->\n\n# 城乡居民基本医疗保险\n\n职工医保个人账户余额(元)\n\n月缴费基数(元)\n\n"
+            "## I参保信息\n\n参保身份 大学生  \n参保单位 示例大学  \n参保时间 2025-09-01  \n参保状态 正常参保  \n"
+            "缴费总数 1010.00000000元  \n个人缴费 270.00000000元\n\n## 分享给好友")
+
+
+def row_of(info):
+    t = info["tables"][0]
+    return dict(zip(t["headers"], t["rows"][0]))
+
+
+def test_insurance_query_dashes_from_pixels_and_area_from_title_bar():
+    prep = SimpleNamespace(device="phone", form="short", pc_page="", card_cut={}, value_dashes={"left": "—", "right": "--"})
+    info = extract("## 参保查询\n\n## 示例区\n\n" + QUERY_MD, prep)  # title bar OCR'd alone, put first
+    r = row_of(info)
+    assert info["page_type"] == "app_insurance_query"
+    assert (r["参保地"], r["医保账户余额"], r["缴费基数"], r["缴费总数"]) == ("示例区", "—", "--", "1010.00")
+    assert info["raw"][0]["职工医保个人账户余额"] == "—" and info["raw"][0]["月缴费基数"] == "--"
+
+
+def test_insurance_query_without_dashes_leaves_cells_empty():
+    prep = SimpleNamespace(device="phone", form="short", pc_page="", card_cut={}, value_dashes={"left": "", "right": ""})
+    r = row_of(extract(QUERY_MD, prep))
+    assert r["医保账户余额"] == "" and r["缴费基数"] == "" and r["参保地"] == ""
+
+
+def test_truncated_area_kept_whole():
+    from medins.extract import region_after_title
+    assert region_after_title("## 参保查询苏州市市..", "参保查询") == "苏州市市.."
+    assert region_after_title("## 参保查询示例工业.", "参保查询") == "示例工业."

@@ -97,8 +97,8 @@ def norm_text(value: str, col: str = "") -> str:
     v = value.strip()
     if col in CATEGORY_COLS:
         v = v.translate(PUNCT)
-    if col == "参保地":  # a truncated region ("苏州…") is read as "苏州.." / "苏州。。" / "苏州⋯": one ellipsis "…"
-        v = re.sub(r"(?:\.{2,}|。{2,}|…+|⋯+)", "…", v)
+    if col == "参保地":  # a truncated region ("苏州…") is read as "苏州.." / "苏州。。" / "苏州⋯" / "苏州.": one ellipsis "…"
+        v = re.sub(r"(?:\.{2,}|。{2,}|…+|⋯+|\.$)", "…", v)
     return re.sub(r"\s*[:：]\s*", ": ", v)
 
 

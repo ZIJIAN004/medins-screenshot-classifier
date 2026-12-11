@@ -54,8 +54,12 @@ def unmerge_label_cells(table: str) -> str:
     return "<table>" + "".join("<tr>" + "".join(f"<td>{t}</td>" for _, t in r) + "</tr>" for r in rows) + "</table>"
 
 
+# OCR sometimes returns a traditional / Japanese form of a character (standard API: "人员类別"), so labels miss
+VARIANTS = str.maketrans({"別": "别", "険": "险", "險": "险", "類": "类", "態": "态", "單": "单", "稱": "称"})
+
+
 def clean_md(md: str) -> str:
-    md = UNIT.sub("", md.replace("\\*", "*"))
+    md = UNIT.sub("", md.replace("\\*", "*").translate(VARIANTS))
     md = md.replace("①", "").replace("ⓘ", "")
     md = MONEY_FIRST.sub(r"\2 \1", md)  # "0.00职工医保个人账户余额" -> label first
     md = NOISE.sub("", md)
@@ -102,7 +106,7 @@ def lines(md: str) -> list[str]:
     return out
 
 
-TRUNCATED_REGION = re.compile(r"^[一-龥]{2,10}(?:\.{2,}|…+)$")  # "苏州.." / "苏州工业…" (picker text cut off)
+TRUNCATED_REGION = re.compile(r"^[一-龥]{2,10}(?:\.+|…+)$")  # "苏州.." / "苏州工业…" / "苏州工业." (picker text cut off)
 
 
 def region_after_title(md: str, title: str, look: int = 1) -> str:
@@ -113,11 +117,11 @@ def region_after_title(md: str, title: str, look: int = 1) -> str:
         if title in line:
             for cand in (line.split(title, 1)[1], *ls[k + 1:k + 1 + look]):
                 cand = cand.strip()
+                if TRUNCATED_REGION.match(cand):  # before REGION_WORD: "苏州市市.." must not become "苏州市"
+                    return cand
                 m = REGION_WORD.search(cand)
                 if m and len(cand) <= 14:
                     return m.group(0)
-                if TRUNCATED_REGION.match(cand):
-                    return cand
             return ""
     return ""
 
@@ -238,8 +242,15 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
             extra["参保地"] = region_after_title(md, "参保查询")
             title = next((l for l in lines(md) if re.search(r"医疗保险$|医保$", l) and len(l) <= 20), "")
             extra["参保险种"] = title
+            # the two value cells above 职工医保个人账户余额 / 月缴费基数: a bare dash never comes out of MinerU
+            vd = getattr(prep, "value_dashes", None) or {}
+            dash = {"医保账户余额": vd.get("left", ""), "缴费基数": vd.get("right", "")}
             if raw:
                 raw[0] = {"<地区选择器>": extra["参保地"], "<卡片标题>": title, **raw[0]}
+                for col, label in (("医保账户余额", "职工医保个人账户余额"), ("缴费基数", "月缴费基数")):
+                    if dash[col] and not raw[0].get(label):
+                        raw[0][label] = dash[col]
+            conv = [{**r, **{c: v for c, v in dash.items() if v and not r.get(c)}} for r in conv] or [{}]
         elif page_type == "app_home":
             extra["参保地"] = region_after_title(md, "电子凭证", look=3)
             if raw or extra["参保地"]:
