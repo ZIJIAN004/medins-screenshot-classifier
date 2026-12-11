@@ -84,6 +84,22 @@ def id_last4(value: str) -> str:
     return m.group(1).upper() if m else ""
 
 
+PUNCT = str.maketrans({"(": "（", ")": "）"})
+
+
+CATEGORY_COLS = {"参保身份", "参保险种", "参保状态", "证件类型", "工作状态"}  # fixed option lists, not free names
+
+
+def norm_text(value: str, col: str = "") -> str:
+    """Punctuation written one way (as in the annotation), since OCR mixes both widths for the same page:
+    option-list columns (CATEGORY_COLS) get full-width brackets "居民（未成年）"; names (单位名称, 参保地) keep the
+    brackets as read. A colon is written half width followed by one space: "返回失败: 未查询到"."""
+    v = value.strip()
+    if col in CATEGORY_COLS:
+        v = v.translate(PUNCT)
+    return re.sub(r"\s*[:：]\s*", ": ", v)
+
+
 def norm_value(field: str, value: str) -> str:
     if field in RAW_FIELDS:
         return value
@@ -93,7 +109,7 @@ def norm_value(field: str, value: str) -> str:
         return norm_amount(value)
     if field in ID_FIELDS:
         return norm_id(value)
-    return value.strip()
+    return norm_text(value, field)
 
 
 if __name__ == "__main__":

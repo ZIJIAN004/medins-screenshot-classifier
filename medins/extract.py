@@ -12,7 +12,7 @@ import re
 from collections import Counter
 
 from . import _md_rules as rules
-from .normalize import id_last4, load_mapping, norm_amount, norm_date, norm_id
+from .normalize import id_last4, load_mapping, norm_amount, norm_date, norm_id, norm_text
 
 MAPPING = load_mapping()
 HEADERS = MAPPING["canonical_headers"]["personal_info"]
@@ -129,7 +129,7 @@ def failure_detail(md: str) -> str:
             rest = line.split("查询失败原因", 1)[1].strip(" :：")
             tail = [rest] if rest else []
             tail += [l for l in ls[k + 1:] if not re.fullmatch(r"[\d\s:：.]+", l)]  # drop stray status-bar digits
-            return re.sub(r"\s+\d{3,5}$", "", "".join(tail))  # leftover watermark digits ("…相关信息 2319")
+            return norm_text(re.sub(r"\s+\d{3,5}$", "", "".join(tail)))  # leftover watermark digits ("…相关信息 2319")
     return ""
 
 
@@ -168,6 +168,8 @@ def normalize_row(row: dict) -> dict:
             v = norm_amount(v)
         elif col == "身份证号":
             v = norm_id(v)
+        elif col != "医保账户余额":  # balance is kept exactly as shown
+            v = norm_text(v, col)
         out[col] = v
     return out
 

@@ -54,7 +54,7 @@ def test_query_failed_detail_drops_watermark_digits():
     md = "<!-- image-->  \n查询失败\n\n## 查询失败原因\n\n请求获取示例医保数据返回失败：未查询到相关信息 2319\n"
     info = extract(md, PHONE)
     assert info["status"]["page"] == "query_failed"
-    assert info["status"]["detail"] == "请求获取示例医保数据返回失败：未查询到相关信息"
+    assert info["status"]["detail"] == "请求获取示例医保数据返回失败: 未查询到相关信息"
     assert info["tables"] == []
 
 
