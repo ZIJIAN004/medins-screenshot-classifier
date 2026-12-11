@@ -47,8 +47,13 @@ medins/
   mineru.py             MinerU Agent 接口客户端（免 token，重试）
   extract.py            MinerU Markdown → 页面类型、状态、raw、标准表、身份；水印身份投票
   _md_rules.py          Markdown 标签/值解析规则（处理 MinerU 表格错位等）
+  identity.py           按人投票确定身份（提交信息 ×2、水印 ×1、页面未打码值 ×1），写回每张图
+  pipeline.py           整批调度：多进程预处理，处理完立刻交给 32 并发线程池调 MinerU，再解析、按人投票、按人输出
+  score.py              对照人工标注打分：页面类型、状态、失败原因、逐字段准确率、身份
 tests/
   test_extract.py       解析回归测试（虚构数据）
+  test_split_cards.py   卡片截断检测（合成图）
+  test_pipeline.py      按人投票身份（虚构数据）
 schema/
   page_types.json       每种页面的字段映射表
   output_example.json   输出 JSON 示例（虚构数据）
@@ -68,7 +73,15 @@ python -m medins.classify_screens <图片文件夹> --list   # 逐张：类型�
 python -m medins.split_cards <输出目录> 长图1.jpg 长图2.jpg   # 每张卡片存为 <文件名前8位>_card<k>.png
 python -m medins.split_pc <输出目录> pc1.png pc2.jpg         # 打印 home/info/unknown，区域存为 <文件名前8位>_<区域名>.png
 python -m medins.normalize                               # 规范化自测
-python -m pytest tests                                   # 解析回归测试
+python -m pytest tests                                   # 回归测试
+
+# 整批识别（调 MinerU 免 token 接口，图片会上传到 MinerU）
+python -m medins.pipeline <文件夹或.zip> -o result.json            # 每个顶层文件夹 / zip 是一个人
+python -m medins.pipeline <图片目录> -o result.json --manifest m.json   # 平铺图片 + [{"image", "person", "person_folder"}]
+    # 可选：--prep-workers 6  --api-workers 32  --keep-markdown（输出里带 MinerU 原文）
+
+# 对照标注打分（标注目录里每人一个 <person>.json，格式同输出）
+python -m medins.score <标注目录> result.json -o errors.json        # errors.json：每个错的字段、页面类型、失败原因
 ```
 
 在代码里调用：

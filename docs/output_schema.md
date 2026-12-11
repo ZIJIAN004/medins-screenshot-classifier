@@ -8,7 +8,7 @@
 |---|---|
 | `source` | 手机 / PC、截图形态（short / long / card / pc）、页面类型、有无水印、切成几块 |
 | `status` | 页面状态和处理状态，见下文 |
-| `identity` | name / phone / id_last4，来自正文或水印；手机号只在水印里出现 |
+| `identity` | name / phone / id_last4，这个人投票得出的身份（见下文「身份」），每张图相同 |
 | `tables` | 标准接口：固定列（personal_info 15 列 / payment_info 8 列），每种页面只填自己有的列，其余 `""`；值已规范化；失败页没有行 |
 | `raw` | 按页面类型的原始层：页面原文标签 → OCR 原文，不取舍、不规范化；每条记录一个对象，和 `tables` 的行对应；失败页也保留页面内容 |
 
@@ -37,8 +37,16 @@
 | 层 | 取值 |
 |---|---|
 | `status.page`：页面本身 | `ok` 正常 / `fetch_failed` 网厅获取信息失败 / `query_failed` App 查询失败（原因原文填 `detail`）/ `no_record` 暂无数据 / `loading` 加载中或被遮罩 / `not_data_page` 无参保数据的页面 |
-| `status.process`：我们的处理 | `ok` / `partial` 部分区域为空 / `ocr_failed` / `unclassified` 分不出类型 / `skipped` 小图丢弃 |
-| `status.flags`：提醒 | `id_unmasked` 证件号完整显示 / `identity_conflict` 正文与水印身份不一致 / `from_watermark` 身份来自水印 / `section_cut` PC 表格被截断 / `value_masked` 余额被隐藏 / `card_cut` 列表页首尾卡片被截图边缘截断 |
+| `status.process`：我们的处理 | `ok` / `partial` 部分区域为空 / `ocr_failed` 所有区域都没返回（原因在 `detail`）/ `unclassified` 分不出类型 / `skipped` 小图丢弃 / `unreadable` 图片打不开或预处理失败 / `error` 解析出错（只影响这一张） |
+| `status.flags`：提醒 | `id_unmasked` 证件号完整显示 / `identity_corrected` 页面上的姓名或证件号按本人投票结果改过 / `identity_conflict` 页面上的姓名或证件号和投票结果对不上（保留原样）/ `section_cut` PC 表格被截断 / `value_masked` 余额被隐藏 / `card_cut` 列表页首尾卡片被截图边缘截断 |
+
+### 身份（按人投票，`medins/identity.py`）
+
+每个人只出一个身份（姓名 / 手机号 / 证件尾号），写进这个人每一张图的 `identity`，人一级另有 `identity`、`identity_votes`（各候选得票）、`watermark_identity`：
+
+- 票源：提交时给的这个人的信息（目前是"姓名-手机号"形式的名字）里的姓名 ×2；水印识别结果 ×1；每张图上没打码的姓名、证件号各 ×1（页面完整显示的证件号按完整号投票，`tables` 里仍是打码形式）。
+- 手机号：以水印为准，水印里没有才用提交的手机号。
+- 打码值（`王*航`、`320***2119`）只在没有任何未打码来源时才投票；投票结果出来后，页面上的打码值保留 `*` 的位置，其余字按投票结果改写。
 
 页面状态和处理状态分开记，可以区分"网站本身失败"和"我们没识别出来"。
 
