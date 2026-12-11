@@ -43,6 +43,17 @@ def test_only_last_row_clipped_counts_as_complete():
     assert cuts(rgb)["bottom"] is None
 
 
+def test_fields_complete_only_details_row_clipped_counts_as_complete():
+    # 570 of 800 rows (71%): every field visible, the "查看详情" row and padding clipped (as on a real page)
+    rgb = page((BLUE, 250), (GRAY, 25), (WHITE, 800), (GRAY, 25), (WHITE, 800), (GRAY, 25), (WHITE, 570))
+    assert cuts(rgb)["bottom"] is None
+
+
+def test_fields_missing_counts_as_cut():
+    rgb = page((BLUE, 250), (GRAY, 25), (WHITE, 800), (GRAY, 25), (WHITE, 800), (GRAY, 25), (WHITE, 440))  # 55%
+    assert cuts(rgb)["bottom"] is not None
+
+
 def test_cut_card_marked_in_raw_and_flags():
     md = ("## I示例省示例市\n\n单位名称 示例大学\n\n参保险种 城乡居民基本医疗保险\n\n参保状态 正常参保\n\n本次参保日期 2020-01-01\n\n"
           "## 查看详情\n\n## I示例省示例市\n\n单位名称 示例中学\n\n参保险种 城乡居民基本医疗保险\n")

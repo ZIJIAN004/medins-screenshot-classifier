@@ -58,14 +58,16 @@ def header_bottom(rgb: np.ndarray) -> int:
     return int(rows[-1]) + 1 if rows.size else 0
 
 
-def edge_cuts(rgb: np.ndarray, bands, cut_share: float = 0.85):
+def edge_cuts(rgb: np.ndarray, bands, cut_share: float = 0.65):
     """Cards cut off by the screenshot's top or bottom edge. Detection only: what gets cut out is still find_cards.
 
     A complete card has a separator band right above and right below it. The edge segments are checked:
       top    : between the title bar and the first band;   bottom: between the last band and the image bottom.
     An edge segment holds a card piece when it is >= 5% of the width tall and mostly white; it is cut off when it is
-    shorter than cut_share (0.85) of a typical complete card (median of the cards with a band on both sides; the
-    tolerance keeps a card whose "查看详情" row alone is clipped as complete). With no complete card to compare, a
+    shorter than cut_share (0.65) of a typical complete card (median of the cards with a band on both sides). The
+    "查看详情" row and the padding around it are ~30% of a card, so a card with every field visible and only that row
+    clipped stays complete (eval set: 24 cards with fields missing are 0.24-0.55 of a card, the one with all fields
+    and no "查看详情" row is 0.71). With no complete card to compare, a
     piece touching the image bottom counts as cut.
     Returns {"top": (t, b) or None, "bottom": (t, b) or None, "segments": number of card pieces on the page}.
     """
