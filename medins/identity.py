@@ -4,10 +4,11 @@ each page then follows the vote.
     voted, votes = person_vote(given_identity(folder), watermark_vote, results)
     apply_vote(result, voted)   # per page result {"personal_info": [rows]} -> rows corrected, result["flags"]
 
-Votes: the name / phone in the submitted folder name x2, the watermark vote x1, every page showing the value unmasked
-x1. Masked values ("王*航", "320***********2119") are easily misread, so they do not vote while any unmasked source
+Votes: the name in the submitted folder name x2, the watermark vote x1, every page showing the value unmasked x1.
+Phone: the one in the watermark (the person on the screenshot, as the annotation does); the folder-name phone (the
+submitter's contact, differs for 2 of 7 eval persons) is used only when the watermark has none. Masked values ("王*航", "320***********2119") are easily misread, so they do not vote while any unmasked source
 exists (only then do their visible characters vote); they follow the result: the * positions are kept and every
-other character is rewritten from the vote. Ties go to the submitted value.
+other character is rewritten from the vote. Name ties go to the submitted name.
 No package-relative imports: the MinerU pipeline imports this file directly from the medins/ directory.
 """
 from __future__ import annotations
@@ -45,9 +46,10 @@ def person_vote(given: dict, wm: dict, results) -> tuple[dict, dict]:
     Returns (identity, votes per field)."""
     main = {k: Counter() for k in KEYS}
     masked = {k: Counter() for k in KEYS}
-    for k in ("name", "phone"):
-        if given.get(k):
-            main[k][given[k]] += GIVEN_WEIGHT
+    if given.get("name"):
+        main["name"][given["name"]] += GIVEN_WEIGHT
+    if given.get("phone") and not wm.get("phone"):
+        main["phone"][given["phone"]] += 1
     for k in KEYS:
         if wm.get(k):
             main[k][wm[k]] += 1
@@ -67,7 +69,7 @@ def person_vote(given: dict, wm: dict, results) -> tuple[dict, dict]:
             continue
         best = max(c.values())
         tied = [v for v in c if c[v] == best]
-        out[k] = given.get(k) if given.get(k) in tied else tied[0]
+        out[k] = given["name"] if k == "name" and given.get("name") in tied else tied[0]
     return out, votes
 
 
