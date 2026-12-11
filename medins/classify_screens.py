@@ -17,7 +17,7 @@ near dark text (antialiased glyph edges), not part of a 7x7 flat gray block (bac
 25-px horizontal/vertical run (dividers, dashed lines). On the 2026-12 set (55 + 1 PC) watermarked images score
 0.0134-0.0196, clean ones 0.0000-0.0071 (colorful home pages are the clean max); threshold 0.010.
 
-Usage: python classify_screens.py <dir> [--list]   (prints counts; --list also prints class, watermark, size, path)
+Usage: python -m medins.classify_screens <dir> [--list]   (prints counts; --list also prints class, watermark, size, path)
 """
 from __future__ import annotations
 

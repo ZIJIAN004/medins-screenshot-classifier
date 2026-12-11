@@ -30,7 +30,7 @@ def clean_label(label: str) -> str:
 
 
 def load_mapping(path: Path | None = None) -> dict:
-    path = path or Path(__file__).with_name("schema") / "page_types.json"
+    path = path or Path(__file__).resolve().parent.parent / "schema" / "page_types.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 

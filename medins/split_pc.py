@@ -23,7 +23,7 @@ Rules:
            the nearest blue title bar above it (2-3x taller than wide, within 200 px); left/right come from the
            table's horizontal border lines (longest BORDER run per row). A table touching the bottom gets "_cut".
 
-Usage: python split_pc.py <out_dir> pc1.png [pc2.png ...]     (writes <stem>_<region>.png, prints the boxes)
+Usage: python -m medins.split_pc <out_dir> pc1.png [pc2.png ...]     (writes <stem>_<region>.png, prints the boxes)
 """
 from __future__ import annotations
 

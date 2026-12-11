@@ -7,7 +7,7 @@ the page starts with a blue title bar. A row is a separator when at least --band
 so the share test survives it. Runs of >= --min-band (10) separator rows split the page (2026-12 set: real bands 22-28 rows with row share >= 0.655, in-card divider lines 1 row, card rows share <= 0.38); the segments between them that
 are at least --min-card tall and mostly white are kept as cards (title bar and trailing gray area are dropped).
 
-Usage: python split_cards.py <out_dir> img1.jpg [img2.jpg ...]     (writes <stem>_card<k>.png, prints the cuts)
+Usage: python -m medins.split_cards <out_dir> img1.jpg [img2.jpg ...]     (writes <stem>_card<k>.png, prints the cuts)
 """
 from __future__ import annotations
 

@@ -35,119 +35,53 @@
 | PC info 按节送 | 1 张，3 节全对 | 1 节表格，基本正确 |
 | PC home 提示框 / 按钮 | 7 张全对 | 3 张 × 2 块，原样裁图即可全部识别（不用加白边）；输出会带 `##`、刷新图标被认成「Q」、感叹号图标输出 `<!-- image -->`，后处理去掉 |
 
-## 截图类型
+## 目录结构
 
-按顺序判断：
-
-| 顺序 | 条件 | 类型 |
-|---|---|---|
-| 1 | 短边 < 300 | `skip`：图标等小图，丢弃 |
-| 2 | 宽 > 高，且宽 ≥ 1400 | `pc`：PC 截图 |
-| 3 | 宽 > 高，且宽 < 1400 | `card`：从手机截图上裁下的单张卡片 |
-| 4 | 高/宽 ≥ 2.4 | `long`：手机长截图（滚动拼接） |
-| 5 | 高/宽在 2.0–2.4 | `short`：手机整屏截图 |
-| 6 | 其他 | `other`：人工查看 |
-
-测试集（56 张）实测：整屏 2.16–2.27，长截图 2.55–5.36，卡片裁图 1280 宽、高/宽 0.72–0.85，PC 1484×1014 和 2524×1356，全部分对。
-
-## 水印检测
-
-水印是平铺在白底上的淡灰色细字。统计"像水印笔画"的像素占比，像素需同时满足：
-
-1. 灰色（RGB 通道差 < 25），亮度在 [225, 246)；
-2. 5×5 邻域内有纯白（亮度 ≥ 246）；
-3. 5×5 邻域内没有深色（亮度 < 200），排除正文字的抗锯齿边缘；
-4. 不属于 7×7 的成片浅灰区域，排除底色、阴影；
-5. 不在 25 像素长的横线/竖线上，排除分割线、虚线。
-
-占比 ≥ 1% 判为有水印。测试集上有水印的图得分 1.34%–1.96%，无水印的 0%–0.71%（最高的是满屏浅色按钮的 App 首页）。
-
-局限：水印颜色更深或不是灰色时会漏检，需要用新样本重新定阈值。
-
-## 长截图切卡片（`split_cards.py`）
-
-长截图整页送去 OCR，版面检测会整块丢掉卡片正文；把卡片单独裁出来再识别就正常。所以 `long` 类先按卡片切开。
-
-页面结构是白底卡片（亮度约 255）之间夹着浅灰色纯色分隔带（亮度约 247），顶部是蓝色标题栏。规则：
-
-1. **分隔行**：一行中"浅灰像素"（RGB 通道差 < 25，亮度在 [243, 251]）占比 ≥ 0.5。
-2. **分隔带**：分隔行连续 ≥ 10 行，在这里切开。
-3. **卡片**：切出的段高度 ≥ 300 像素且一半以上是白色（亮度 ≥ 250），才保留；顶部标题栏和末尾灰色空白在这一步去掉。
-
-测试集 4 张长截图上量出来的依据：
-
-| 量 | 真分隔带 | 卡片内部 |
-|---|---|---|
-| 一行浅灰像素占比 | 最低 0.655，中位 0.92–1.0 | 基本 ≤ 0.38 |
-| 连续高度 | 22–28 行 | 卡片内细分隔线只有 1 行（占比可达 1.0） |
-
-水印亮度在 235–245，比分隔带暗，只会让分隔行的占比略降，不会让分隔带消失；0.5 两边各留 0.12 以上余量。高度条件用来排除卡片里的单像素细线。4 张图切出 3、6、7、4 张卡片，共 20 张，逐张核对全部正确；同一张图里各卡片高度相差不超过 1 像素。
-
-评测集另有 1 张 738×13860 的长截图（分隔带只有 15–17 行），切出 26 张卡片，同样全部正确。
-
-局限：只验证过"参保记录查询"这一种页面；分隔带不是纯色灰带的页面需要重新量阈值。长截图首尾如果截到半张卡片，且高度超过 300 像素，会被当成一张（不完整的）卡片输出。
-
-## PC 截图切区域（`split_pc.py`）
-
-PC 截图来自"国家医疗保障个人网厅"，目前见到两种页面：
-
-- **首页**（加载失败）：只要顶栏上的"获取信息失败"提示框和左侧的"点击重新获取"按钮。
-- **信息页**（个人参保信息等）：按"节标题 + 表格"整节切。整页送 OCR 会丢值、认错证件号，单独一行又太窄、版面检测找不到；整节这个粒度实测能识别对。
-
-截图会是原生 PNG、JPEG、被缩放、带浏览器栏或右侧插件面板、提示框正在淡出、被半透明遮罩压暗，颜色会漂，所以按结构找，不按精确颜色：
-
-1. **先判断信息页**：至少 40 行里，有一段连续的标签格浅蓝 (236, 242, 249) 宽度 ≥ 页面 8%，并且起点在同一列，结束后 4 像素内紧接纯白值格。插件面板的浅蓝渐变只有零散短段，任务栏会贴着图片边缘，都过不了这一条。信息页必须先判断，因为它上方的蓝色"个人参保信息"标签会被当成首页的按钮。
-2. **首页**：
-   - 顶栏：连续 ≥ 30 行、每行蓝色占比 ≥ 30% 的区域（断开 ≤ 5 行也算连续）。"蓝"按 B−R ≥ 80 且 B > G 判断，正常、淡出、被压暗的蓝都满足。
-   - 提示框：顶栏范围内一块非蓝色的实心矩形，宽 ≥ 页面 10%、高 ≥ 顶栏 40%，中心在页面横向 20%–80%。橙色、灰蓝（淡出中）、灰色（被遮罩）都能找到。
-   - 按钮：顶栏下方、中心在页面左侧 35% 以内的偏蓝（B−R ≥ 70，B−G ≥ 30）实心矩形，填补白字后填满度 ≥ 75%，宽是高的 2.5–8 倍，高 12 像素到一个顶栏高。
-3. **信息页**：标签格占比 ≥ 3% 的行组成表格（间隔 < 20 行合并，表高 ≥ 40 行）；每张表往上 200 像素内找最近的蓝色竖条作为节标题；左右边界取表格横向边框线 (235, 238, 245) 每行最长的那一段（左侧菜单的竖边框也是这个颜色）。表格碰到图片底边时，区域名加 `_cut`。
-
-测试集 2 张 + 评测集 6 张 PC 截图（含右侧插件面板、任务栏、深色浏览器栏、提示框淡出、整页遮罩），页面类型和全部区域逐张核对正确。
-
-局限：信息页只有 1 张样本；首页如果加载成功、没有提示框，只会切出按钮；遮罩弹窗如果正好盖住按钮，按钮切不出来。
-
-## 输出 JSON 与字段映射（`schema/`、`normalize.py`）
-
-所有页面输出同一种 JSON（示例见 `schema/output_example.json`，数据虚构），每张原图一个 `per_image` 条目：
-
-| 部分 | 内容 |
-|---|---|
-| `source` | 手机 / PC、截图形态、页面类型、有无水印、切成几块 |
-| `status` | `page` 页面本身状态（ok / fetch_failed / query_failed / no_record / loading / not_data_page）；`process` 处理结果；`message` / `detail` 失败提示与原因原文；`flags` 提醒标记 |
-| `identity` | name / phone / id_last4，来自正文或水印 |
-| `tables` | 标准接口：固定列，每种页面只填自己有的列，其余 `""`；值已规范化；失败页没有行 |
-| `raw` | 按页面类型的原始层：页面原文标签 → OCR 原文，不取舍、不规范化；每条记录一个对象 |
-
-`schema/page_types.json` 给出每种页面（参保记录详情 / 参保记录查询 / 参保查询 / 查询失败 / App 首页 / 医保码 / 网厅首页 / 网厅个人参保信息）上每个字段写到 JSON 的位置和规范化方式。`normalize.py`：日期 → `YYYY-MM-DD`，金额 → 两位小数（占位符原样），医保账户余额原样，身份证号 → `前3***后4`，id_last4 取末 4 位（保留 X）。
+```
+medins/
+  classify_screens.py   按宽高分类（short / long / card / pc / skip / other）+ 水印检测
+  split_cards.py        长截图按灰色分隔带切成卡片
+  split_pc.py           PC 截图判断首页 / 信息页并切出区域
+  normalize.py          页面字段 → 标准 JSON 的映射与规范化（日期、金额、证件号）
+schema/
+  page_types.json       每种页面的字段映射表
+  output_example.json   输出 JSON 示例（虚构数据）
+docs/
+  split_rules.md        分类、水印、切分规则的阈值依据与验证
+  output_schema.md      输出 JSON 结构、状态码、规范化规则
+```
 
 ## 用法
 
+在仓库根目录运行：
+
 ```bash
 pip install -r requirements.txt
-python classify_screens.py <图片文件夹>          # 只输出各类张数和有水印张数
-python classify_screens.py <图片文件夹> --list   # 逐张输出：类型、wm/--、得分、尺寸、路径
-python split_cards.py <输出目录> 长图1.jpg 长图2.jpg   # 每张卡片存为 <文件名前8位>_card<k>.png，并打印切割位置
-python split_pc.py <输出目录> pc1.png pc2.jpg       # 打印页面类型（home/info/unknown），区域存为 <文件名前8位>_<区域名>.png
+python -m medins.classify_screens <图片文件夹>          # 各类张数和有水印张数
+python -m medins.classify_screens <图片文件夹> --list   # 逐张：类型、wm/--、得分、尺寸、路径
+python -m medins.split_cards <输出目录> 长图1.jpg 长图2.jpg   # 每张卡片存为 <文件名前8位>_card<k>.png
+python -m medins.split_pc <输出目录> pc1.png pc2.jpg         # 打印 home/info/unknown，区域存为 <文件名前8位>_<区域名>.png
+python -m medins.normalize                               # 规范化自测
 ```
 
 在代码里调用：
 
 ```python
-from PIL import Image
-from classify_screens import classify, has_watermark
-
-with Image.open(path) as im:
-    kind = classify(*im.size)      # short / long / card / pc / skip / other
-    wm = has_watermark(im)         # True / False
-
 import numpy as np
-from split_cards import find_cards
+from PIL import Image
+from medins.classify_screens import classify, has_watermark
+from medins.split_cards import find_cards
+from medins.split_pc import plan
+from medins.normalize import load_mapping, map_label, apply_norm
 
-rgb = np.asarray(Image.open(path).convert("RGB")).astype(np.int16)
-cards, bands = find_cards(rgb)     # cards: [(top, bottom), ...] 每张卡片的行范围
+im = Image.open(path)
+kind = classify(*im.size)          # short / long / card / pc / skip / other
+wm = has_watermark(im)             # True / False
 
-from split_pc import plan
+rgb = np.asarray(im.convert("RGB")).astype(np.int16)
+cards, bands = find_cards(rgb)     # 长截图：[(top, bottom), ...]
+page, regions = plan(rgb)          # PC：home / info / unknown，[(名字, (top, bottom, left, right)), ...]
 
-kind, regions = plan(rgb)          # kind: home / info / unknown；regions: [(名字, (top, bottom, left, right)), ...]
+targets, norm = map_label(load_mapping(), "pc_insured_info", "缴费总数（单位：元）")
+value = apply_norm(norm, "480.00000000 元")   # (['personal_info.缴费总数'], 'amount') → '480.00'
 ```
