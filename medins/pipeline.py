@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from .extract import HEADERS, MAPPING, extract, vote_watermark
+from .extract import HEADERS, MAPPING, detect_page, extract, vote_watermark
 from .identity import apply_vote, given_identity, person_vote
 from .mineru import MinerUAgent
 
@@ -59,8 +59,12 @@ def prepare_one(data: bytes) -> dict:
     wm_png = b""
     if prep.watermark:
         buf = io.BytesIO(); watermark_image(im).save(buf, "PNG"); wm_png = buf.getvalue()
+    whole_png = b""
+    if prep.whole is not None:  # short page cut into cards: kept in case the cards are not a record list
+        buf = io.BytesIO(); prep.whole.save(buf, "PNG"); whole_png = buf.getvalue()
     return {"device": prep.device, "form": prep.form, "watermark": prep.watermark, "pc_page": prep.pc_page,
-            "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut) for p in prep.parts], "wm_png": wm_png}
+            "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut) for p in prep.parts], "wm_png": wm_png,
+            "whole_png": whole_png}
 
 
 class Runner:
@@ -124,15 +128,31 @@ class Runner:
                 md = fut.result(); failed += not md.strip(); mds.append(md)
             except Exception as e:
                 failed += 1; errors.append(repr(e)[:200])
+        n_parts, as_cards = len(parts), False
+        if prep.get("whole_png"):  # a short page sent as separate cards
+            seen = detect_page("\n\n".join(mds), SimpleNamespace(**prep)) if failed < n_parts else "failed"
+            as_cards = seen in ("app_record_list", "")  # a card may lack "查看详情": cards are a list unless shown otherwise
+        if prep.get("whole_png") and not as_cards:
+            # the cards are another page (query failed, 医保码 ...) or none came back: OCR the whole page
+            try:
+                mds, failed, errors = [self._parse(prep["whole_png"], f"{img.file}_page.png")], 0, []
+                failed = int(not mds[0].strip())
+            except Exception as e:
+                mds, failed, errors = [], 1, [repr(e)[:200]]
+            n_parts, prep = 1, {**prep, "card_cut": {}}
+            source["parts"] = 1
         if self.keep_markdown:
             entry["markdown"] = mds
-        if failed == len(parts):  # nothing came back: say so instead of calling the page "not a data page"
+        if failed == n_parts:  # nothing came back: say so instead of calling the page "not a data page"
             entry.update(source=source, status={"page": "", "message": "", "detail": "; ".join(errors[:2]),
                                                 "process": "ocr_failed", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
             return entry
         try:
-            info = extract("\n\n".join(mds), SimpleNamespace(**{k: prep[k] for k in ("device", "form", "pc_page", "card_cut")}), wm)
+            view = SimpleNamespace(**{k: prep[k] for k in ("device", "form", "pc_page", "card_cut")})
+            if as_cards:
+                view.form = "card"  # record-list cards, read like the cards of a long screenshot
+            info = extract("\n\n".join(mds), view, wm)
         except Exception as e:  # a parser bug on one page must not stop the whole job
             entry.update(source=source, status={"page": "", "message": "", "detail": f"解析出错：{e!r}"[:200],
                                                 "process": "error", "flags": []},

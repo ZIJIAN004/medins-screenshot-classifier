@@ -3,9 +3,11 @@
     prep = prepare(image)   # -> Prepared(device, form, watermark, pc_page, parts=[Part(name, image, cut)], ...)
 
   phone (short / card / long / other):
-    long             -> cut into cards at the gray separator bands (on the original pixels, before any cleanup);
-                        no card found -> the whole page
-    short / card     -> the whole page
+    short / long     -> cut into cards at the gray separator bands (on the original pixels, before any cleanup);
+                        a card list (>= 2 complete cards, or any complete card on a long page) -> every complete
+                        card on its own; a card cut by the screenshot edge is not sent, only flagged (card_cut);
+                        otherwise (detail / home / ... pages have no 2 complete cards) -> the whole page
+    card             -> the whole page
     watermark found  -> every part gets its watermark strokes painted white (watermark text otherwise leaks into
                         values or makes MinerU drop whole blocks); watermark_image() renders the watermark alone
   pc:
@@ -50,6 +52,8 @@ class Prepared:
     # cards cut off by the screenshot edge (phone short / long; used when the page turns out to be a record list):
     # top / bottom = a cut card is there; *_sent = that piece went to OCR; pieces = card pieces that went to OCR
     card_cut: dict = field(default_factory=dict)
+    # short page cut into cards: the whole page (watermark cleaned), OCR'd instead if the cards are not a record list
+    whole: Image.Image | None = None
 
 
 def remove_watermark(image: Image.Image) -> Image.Image:
@@ -94,13 +98,17 @@ def prepare(image: Image.Image) -> Prepared:
         rgb = np.asarray(image).astype(np.int16)
         cards, bands = find_cards(rgb)
         cut = edge_cuts(rgb, bands)
-        if form == "long":  # long: only find_cards' cards are sent; a cut piece shorter than a card is dropped
-            prep.parts = [Part(f"card{k}", image.crop((0, top, image.width, bottom))) for k, (top, bottom) in enumerate(cards, 1)]
-            sent = lambda piece: piece is not None and tuple(piece) in cards
-            pieces = len(cards)
-        else:  # short: the whole page is sent, every piece included
-            sent = lambda piece: piece is not None
-            pieces = cut["segments"]
+        edge = {tuple(p) for p in (cut["top"], cut["bottom"]) if p is not None}
+        complete = [c for c in cards if tuple(c) not in edge]
+        if len(complete) >= 2 or (form == "long" and complete):
+            # a card list (whole screen or stitched): every complete card goes to OCR on its own; a card cut by the
+            # screenshot edge is not sent, only flagged (the next screenshot shows it whole)
+            prep.parts = [Part(f"card{k}", image.crop((0, top, image.width, bottom))) for k, (top, bottom) in enumerate(complete, 1)]
+            sent, pieces = (lambda piece: False), len(complete)
+            if form == "short":  # if the cards turn out not to be a record list, the pipeline OCRs the whole page
+                prep.whole = image
+        else:  # detail / home / other pages: the whole page, every piece included
+            sent, pieces = (lambda piece: piece is not None), cut["segments"]
         prep.card_cut = {"top": cut["top"] is not None, "bottom": cut["bottom"] is not None,
                          "top_sent": sent(cut["top"]), "bottom_sent": sent(cut["bottom"]), "pieces": pieces}
     if not prep.parts:
@@ -108,4 +116,6 @@ def prepare(image: Image.Image) -> Prepared:
     if prep.watermark:
         for part in prep.parts:
             part.image = remove_watermark(part.image)
+        if prep.whole is not None:
+            prep.whole = remove_watermark(prep.whole)
     return prep
