@@ -38,7 +38,7 @@
 |---|---|
 | `status.page`：页面本身 | `ok` 正常 / `fetch_failed` 网厅获取信息失败 / `query_failed` App 查询失败（原因原文填 `detail`）/ `no_record` 暂无数据 / `loading` 加载中或被遮罩 / `not_data_page` 无参保数据的页面 |
 | `status.process`：我们的处理 | `ok` / `partial` 部分区域为空 / `ocr_failed` 所有区域都没返回（原因在 `detail`）/ `unclassified` 分不出类型 / `skipped` 小图丢弃 / `unreadable` 图片打不开或预处理失败 / `error` 解析出错（只影响这一张） |
-| `status.flags`：提醒 | `id_unmasked` 证件号完整显示 / `identity_corrected` 页面上的姓名或证件号按本人投票结果改过 / `identity_conflict` 页面上的姓名或证件号和投票结果对不上（保留原样）/ `section_cut` PC 表格被截断 / `value_masked` 余额被隐藏 / `card_cut` 列表页首尾卡片被截图边缘截断 |
+| `status.flags`：提醒 | `id_unmasked` 证件号完整显示 / `identity_corrected` 页面上的姓名或证件号按本人投票结果改过 / `identity_conflict` 页面上的姓名或证件号和投票结果对不上（保留原样）/ `section_cut` PC 表格被截断 / `value_masked` 余额被隐藏 / `value_unread` App 首页余额读不出（只读到一个值、分不清是哪一行的，余额留空） / `card_cut` 列表页首尾卡片被截图边缘截断 |
 
 ### 身份（按人投票，`medins/identity.py`）
 
@@ -76,3 +76,7 @@
 - 参保查询页地区只到区县，原样填，不补全。
 - 网厅首页的姓名、参保地、证件号需要切出个人信息卡（`split_pc` 未做）。
 - 个人缴费信息没有样本。
+
+### App 首页余额（`medins/extract.py: home_balance` + `medins/home_card.py`）
+
+医保码卡片下半部分固定两行：上「医保钱包额度」（不取）、下「职工医保个人账户余额」。MinerU 输出时值和标签会错位（如两个标签连在一起、0.00 排在后面），但值的先后顺序总是先钱包、后余额，所以按顺序取：第 1 个值归钱包，第 2 个归余额。余额显示成一条横线「—」时 MinerU 不输出任何内容（评测 5/5），这时看像素：卡片白色区域右侧有一段扁平短横（高 ≤ 1.2% 宽、宽 2.5%–9%、宽 ≥ 5 倍高），在下半行就是余额为「—」，在上半行就是钱包为「—」、读到的那个值归余额；都没有就留空并标 `value_unread`。评测集 6 张首页余额全对。

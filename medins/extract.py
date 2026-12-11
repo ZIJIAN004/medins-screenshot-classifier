@@ -174,6 +174,38 @@ def normalize_row(row: dict) -> dict:
     return out
 
 
+HOME_VALUE = re.compile(r"\*{2,}|-?\d[\d,]*(?:\.\d+)?|[—–-]+")
+HOME_STOP = re.compile(r"扫一扫|大字版|关爱|医保钱包\s*医保|##")
+
+
+def home_balance(md: str, dashes: dict | None) -> tuple[str, str, bool] | None:
+    """App home card: (wallet value, balance value, unread) or None when the two labels are not there.
+
+    The card is two rows, 医保钱包额度 above 职工医保个人账户余额, values at the right. MinerU moves the values
+    around the labels (wallet label, balance label, 0.00 / wallet label, 0.00, balance label) but keeps them in row
+    order, so the 1st value is the wallet's and the 2nd the balance's. A row whose value is a bare dash comes out
+    with no value at all; `dashes` (medins.home_card.dash_rows, from the pixels) says which row shows one."""
+    text = re.sub(r"<!--\s*image\s*-->", " ", md.replace("\\*", "*"))
+    i = text.find("医保钱包额度")
+    j = text.find("职工医保个人账户余额", i + 1) if i >= 0 else -1
+    if i < 0 or j < 0:
+        return None
+    stop = HOME_STOP.search(text, j)
+    seg = text[i:stop.start() if stop else j + 120]
+    seg = re.sub(r"医保钱包额度|职工医保个人账户余额|[（(]\s*元\s*[)）]", " ", seg)
+    vals = HOME_VALUE.findall(seg)
+    up, low = bool(dashes and dashes.get("upper")), bool(dashes and dashes.get("lower"))
+    if len(vals) >= 2:
+        return vals[0], vals[1], False
+    if len(vals) == 1:
+        if low and not up:
+            return vals[0], "—", False
+        if up and not low:
+            return "—", vals[0], False
+        return vals[0], "", True  # one value, cannot tell whose: keep the balance empty, flag it
+    return ("—" if up else ""), ("—" if low else ""), not low
+
+
 def extract(md: str, prep, wm: dict | None = None) -> dict:
     page_type = detect_page(md, prep)  # on the original text: "查看详情" marks a list page, clean_md drops it
     md = clean_md(md)
@@ -212,6 +244,14 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
             extra["参保地"] = region_after_title(md, "电子凭证", look=3)
             if raw or extra["参保地"]:
                 raw = [{"<地区选择器>": extra["参保地"], **(raw[0] if raw else {})}]
+            home = home_balance(md, getattr(prep, "dash_rows", None))
+            if home is not None:  # replaces the generic label/value pairing for the two card rows
+                wallet, balance, unread = home
+                conv = [{**r, "医保账户余额": ""} for r in conv] or [{}]
+                extra["医保账户余额"] = balance
+                raw = [{**(raw[0] if raw else {}), "医保钱包额度": wallet, "职工医保个人账户余额": balance}]
+                if unread:
+                    status["flags"].append("value_unread")
         for r in conv or ([{}] if extra else []):
             row = {c: "" for c in HEADERS}
             row.update({k: v for k, v in r.items() if k in keep})

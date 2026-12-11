@@ -26,6 +26,7 @@ from PIL import Image
 from scipy import ndimage
 
 from .classify_screens import classify, has_watermark, watermark_mask
+from .home_card import dash_rows
 from .split_cards import edge_cuts, find_cards
 from .split_pc import PAD, plan
 
@@ -54,6 +55,8 @@ class Prepared:
     card_cut: dict = field(default_factory=dict)
     # short page cut into cards: the whole page (watermark cleaned), OCR'd instead if the cards are not a record list
     whole: Image.Image | None = None
+    # phone short page: rows of the 医保码 card showing a bare dash (medins.home_card; used on the App home page)
+    dash_rows: dict | None = None
 
 
 def remove_watermark(image: Image.Image) -> Image.Image:
@@ -109,6 +112,8 @@ def prepare(image: Image.Image) -> Prepared:
                 prep.whole = image
         else:  # detail / home / other pages: the whole page, every piece included
             sent, pieces = (lambda piece: piece is not None), cut["segments"]
+        if form == "short":
+            prep.dash_rows = dash_rows(rgb)
         prep.card_cut = {"top": cut["top"] is not None, "bottom": cut["bottom"] is not None,
                          "top_sent": sent(cut["top"]), "bottom_sent": sent(cut["bottom"]), "pieces": pieces}
     if not prep.parts:

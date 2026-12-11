@@ -64,7 +64,7 @@ def prepare_one(data: bytes) -> dict:
         buf = io.BytesIO(); prep.whole.save(buf, "PNG"); whole_png = buf.getvalue()
     return {"device": prep.device, "form": prep.form, "watermark": prep.watermark, "pc_page": prep.pc_page,
             "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut) for p in prep.parts], "wm_png": wm_png,
-            "whole_png": whole_png}
+            "whole_png": whole_png, "dash_rows": prep.dash_rows}
 
 
 class Runner:
@@ -149,7 +149,7 @@ class Runner:
                          identity=dict(EMPTY_ID), tables=[], raw=[])
             return entry
         try:
-            view = SimpleNamespace(**{k: prep[k] for k in ("device", "form", "pc_page", "card_cut")})
+            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows")})
             if as_cards:
                 view.form = "card"  # record-list cards, read like the cards of a long screenshot
             info = extract("\n\n".join(mds), view, wm)

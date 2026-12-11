@@ -74,3 +74,29 @@ def test_truncated_region_ellipsis_written_one_way():
     for read in ("示例..", "示例。。", "示例⋯", "示例…"):
         assert normalize_row({"参保地": read})["参保地"] == "示例…"
     assert normalize_row({"参保单位名称": "示例.."})["参保单位名称"] == "示例.."  # only the region column
+
+
+def _home(md, dashes):
+    prep = SimpleNamespace(device="phone", form="short", pc_page="", card_cut={}, dash_rows=dashes)
+    info = extract(md, prep)
+    row = dict(zip(info["tables"][0]["headers"], info["tables"][0]["rows"][0]))
+    return row["医保账户余额"], info["status"]["flags"]
+
+
+HOME_HEAD = "国家医疗保障局监制\n\n医保码（医保电子凭证）\n\n示例市\n\n张\\*例 110\\*\\*\\*\\*1234\n\n"
+
+
+def test_home_balance_dash_from_pixels_wallet_value_not_shifted():
+    # MinerU: both labels, then the wallet's 0.00; the balance dash is not output at all
+    md = HOME_HEAD + "医保钱包额度 (元)\n\n职工医保个人账户余额 (元)\n\n0.00\n\n<!-- image-->\n\n扫一扫\n"
+    assert _home(md, {"upper": False, "lower": True}) == ("—", [])
+    md = HOME_HEAD + "医保钱包额度 (元)\n\n0.00\n\n职工医保个人账户余额 (元)\n\n<!-- image-->\n\n扫一扫\n"
+    assert _home(md, {"upper": False, "lower": True}) == ("—", [])
+
+
+def test_home_balance_second_value_and_unread():
+    md = HOME_HEAD + "医保钱包额度 (元)\n\n\\*\\*\\*\\*\n\n职工医保个人账户余额 (元)\n\n\\*\\*\\*\\*\n\n扫一扫\n"
+    assert _home(md, {"upper": False, "lower": False})[0] == "****"
+    md = HOME_HEAD + "医保钱包额度 (元)\n\n职工医保个人账户余额 (元)\n\n12.50\n\n扫一扫\n"
+    assert _home(md, {"upper": True, "lower": False}) == ("12.50", [])  # the wallet shows the dash
+    assert _home(md, {"upper": False, "lower": False}) == ("", ["value_unread"])  # one value, owner unknown
