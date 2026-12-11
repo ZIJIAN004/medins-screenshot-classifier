@@ -1,0 +1,150 @@
+{
+  "_doc": "每种页面：怎么认、出几行、页面上每个字段放到 JSON 哪里。fields[].label 是页面原文标签（比较时去掉空格、「（单位：元）」「(元)」和末尾冒号；<...> 表示没有标签的位置，如卡片标题、地区选择器）；to 是写入的位置，可以有多个：personal_info.<列名> / payment_info.<列名> / identity.<name|phone|id_last4> / status.<page|message|detail>；to 为空表示只进 raw。所有字段都原样进 raw。norm 是写入标准字段时的规范化：date / amount / id / keep（原样）。截图形态（short / long / card）不影响映射。",
+  "canonical_headers": {
+    "personal_info": ["参保地", "参保人员姓名", "证件类型", "身份证号", "参保时间", "参保险种", "参保身份", "参保状态", "工作状态", "参保单位名称", "医保账户余额", "缴费基数", "缴费总数", "个人缴纳", "单位缴纳"],
+    "payment_info": ["参保地", "缴费日期", "参保险种类型", "缴费基数", "合计缴纳金额", "个人缴费金额", "单位缴费金额", "参保单位"]
+  },
+  "page_types": {
+    "app_record_detail": {
+      "title": "参保记录详情",
+      "detect": "标题栏「参保记录详情」",
+      "rows": "一张图一行",
+      "fields": [
+        {"no": 1, "label": "参保地", "to": ["personal_info.参保地"]},
+        {"no": 2, "label": "单位名称", "to": ["personal_info.参保单位名称"]},
+        {"no": 3, "label": "险种类型", "to": ["personal_info.参保险种"]},
+        {"no": 4, "label": "参保状态", "to": ["personal_info.参保状态"]},
+        {"no": 5, "label": "人员类别", "to": ["personal_info.参保身份"], "note": "规则：人员类别填参保身份，不填工作状态"},
+        {"no": 6, "label": "首次参保日期", "to": []},
+        {"no": 7, "label": "本次参保日期", "to": ["personal_info.参保时间"], "norm": "date"},
+        {"no": 8, "label": "暂停参保日期", "to": []},
+        {"no": 9, "label": "数据更新日期", "to": []}
+      ]
+    },
+    "app_record_list": {
+      "title": "参保记录查询（含长截图切出的卡片、单卡片裁图）",
+      "detect": "标题栏「参保记录查询」",
+      "rows": "一张卡片一行；长截图切出的卡片合并回原图",
+      "fields": [
+        {"no": 1, "label": "<卡片标题>", "to": ["personal_info.参保地"]},
+        {"no": 2, "label": "单位名称", "to": ["personal_info.参保单位名称"]},
+        {"no": 3, "label": "参保险种", "to": ["personal_info.参保险种"]},
+        {"no": 4, "label": "参保状态", "to": ["personal_info.参保状态"]},
+        {"no": 5, "label": "本次参保日期", "to": ["personal_info.参保时间"], "norm": "date"}
+      ]
+    },
+    "app_insurance_query": {
+      "title": "参保查询",
+      "detect": "标题栏「参保查询」，且没有「查询失败」",
+      "rows": "一张图一行",
+      "fields": [
+        {"no": 1, "label": "<地区选择器>", "to": ["personal_info.参保地"], "note": "只到区县级，原样填，不补全省市"},
+        {"no": 2, "label": "<卡片标题>", "to": ["personal_info.参保险种"]},
+        {"no": 3, "label": "职工医保个人账户余额", "to": ["personal_info.医保账户余额"], "norm": "keep", "note": "规则：原样返回，含 ****、-、--、0、0.00"},
+        {"no": 4, "label": "月缴费基数", "to": ["personal_info.缴费基数"], "norm": "amount"},
+        {"no": 5, "label": "参保身份", "to": ["personal_info.参保身份"]},
+        {"no": 6, "label": "参保单位", "to": ["personal_info.参保单位名称"]},
+        {"no": 7, "label": "参保时间", "to": ["personal_info.参保时间"], "norm": "date", "note": "待确认：页面只写「参保时间」，不确定是否等于本次参保日期"},
+        {"no": 8, "label": "参保状态", "to": ["personal_info.参保状态"]},
+        {"no": 9, "label": "缴费总数", "to": ["personal_info.缴费总数"], "norm": "amount"},
+        {"no": 10, "label": "个人缴费", "to": ["personal_info.个人缴纳"], "norm": "amount"}
+      ]
+    },
+    "app_query_failed": {
+      "title": "参保查询 - 查询失败",
+      "detect": "OCR 文本同时含「参保查询」和「查询失败」",
+      "rows": "不出行（tables 为空）",
+      "fields": [
+        {"no": 1, "label": "<地区选择器>", "to": [], "note": "查询没查出记录，地区只进 raw"},
+        {"no": 2, "label": "查询失败", "to": ["status.message"], "note": "同时 status.page = query_failed"},
+        {"no": 3, "label": "查询失败原因", "to": ["status.detail"]}
+      ]
+    },
+    "app_home": {
+      "title": "国家医保服务平台 App 首页",
+      "detect": "顶部「国家医保服务平台」+ 搜索框",
+      "rows": "一张图一行（只有参保地和余额）",
+      "fields": [
+        {"no": 1, "label": "<医保码卡片姓名>", "to": ["identity.name"]},
+        {"no": 2, "label": "<医保码卡片证件号>", "to": ["identity.id_last4"], "norm": "id"},
+        {"no": 3, "label": "<地区选择器>", "to": ["personal_info.参保地"]},
+        {"no": 4, "label": "医保钱包额度", "to": [], "note": "规则：不取"},
+        {"no": 5, "label": "职工医保个人账户余额", "to": ["personal_info.医保账户余额"], "norm": "keep"}
+      ]
+    },
+    "app_medical_code": {
+      "title": "医保码（医保电子凭证）",
+      "detect": "卡片「医保码（医保电子凭证）」+ 条码二维码",
+      "rows": "一张图一行（只有参保地）",
+      "fields": [
+        {"no": 1, "label": "姓名", "to": ["identity.name"]},
+        {"no": 2, "label": "证件号码", "to": ["identity.id_last4"], "norm": "id"},
+        {"no": 3, "label": "参保地", "to": ["personal_info.参保地"]}
+      ]
+    },
+    "pc_home": {
+      "title": "国家医疗保障个人网厅首页（获取信息失败）",
+      "detect": "split_pc.plan 判为 home",
+      "rows": "不出行（tables 为空）",
+      "fields": [
+        {"no": 1, "label": "获取信息失败", "to": ["status.message"], "note": "同时 status.page = fetch_failed"},
+        {"no": 2, "label": "<个人信息卡姓名>", "to": ["identity.name"], "note": "需加个人信息卡切图（未做）"},
+        {"no": 3, "label": "参保地", "to": [], "note": "失败页不出行，只进 raw；需加个人信息卡切图（未做）"},
+        {"no": 4, "label": "证件号码", "to": ["identity.id_last4"], "norm": "id", "note": "需加个人信息卡切图（未做）"},
+        {"no": 5, "label": "点击重新获取", "to": []}
+      ]
+    },
+    "pc_insured_info": {
+      "title": "网厅 个人参保信息（三节合并成一行）",
+      "detect": "split_pc.plan 判为 info",
+      "rows": "一张图一行",
+      "fields": [
+        {"no": 1, "label": "姓名", "to": ["personal_info.参保人员姓名", "identity.name"]},
+        {"no": 2, "label": "证件类型", "to": ["personal_info.证件类型"]},
+        {"no": 3, "label": "证件号码", "to": ["personal_info.身份证号", "identity.id_last4"], "norm": "id"},
+        {"no": 4, "label": "<地区选择器>", "to": ["personal_info.参保地"]},
+        {"no": 5, "label": "医保账户余额", "to": ["personal_info.医保账户余额"], "norm": "keep"},
+        {"no": 6, "label": "缴费基数", "to": ["personal_info.缴费基数"], "norm": "amount"},
+        {"no": 7, "label": "缴费总数", "to": ["personal_info.缴费总数"], "norm": "amount"},
+        {"no": 8, "label": "个人缴纳", "to": ["personal_info.个人缴纳"], "norm": "amount"},
+        {"no": 9, "label": "单位缴纳", "to": ["personal_info.单位缴纳"], "norm": "amount"},
+        {"no": 10, "label": "参保时间", "to": ["personal_info.参保时间"], "norm": "date", "note": "待确认，同参保查询"},
+        {"no": 11, "label": "参保险种", "to": ["personal_info.参保险种"]},
+        {"no": 12, "label": "参保身份", "to": ["personal_info.参保身份"]},
+        {"no": 13, "label": "参保状态", "to": ["personal_info.参保状态"]},
+        {"no": 14, "label": "工作状态", "to": ["personal_info.工作状态"]},
+        {"no": 15, "label": "参保单位名称", "to": ["personal_info.参保单位名称"]}
+      ]
+    },
+    "pc_payment_info": {
+      "title": "网厅 个人缴费信息（没有样本，字段待补）",
+      "detect": "待定",
+      "rows": "一条缴费记录一行，填 payment_info",
+      "fields": []
+    }
+  },
+  "status": {
+    "page": {
+      "ok": "页面正常显示数据",
+      "fetch_failed": "PC 网厅「获取信息失败」",
+      "query_failed": "App「查询失败」，status.detail 填「查询失败原因」原文",
+      "no_record": "查询成功但没有记录（如「暂无数据」）",
+      "loading": "加载中 / 自动化操作遮罩，内容不完整",
+      "not_data_page": "没有参保数据的页面（地区下拉选择、功能菜单等）"
+    },
+    "process": {
+      "ok": "全部区域识别成功",
+      "partial": "部分区域识别为空或失败",
+      "ocr_failed": "OCR 全部失败或为空",
+      "unclassified": "分类器判为 other / unknown，未处理",
+      "skipped": "图标等小图，丢弃"
+    },
+    "flags": {
+      "id_unmasked": "图上证件号完整显示（输出仍只给前 3 后 4）",
+      "identity_conflict": "正文与水印识别出的身份不一致",
+      "from_watermark": "identity 来自水印投票",
+      "section_cut": "PC 表格被截图底边截断",
+      "value_masked": "医保账户余额被小眼睛隐藏（****）"
+    }
+  }
+}

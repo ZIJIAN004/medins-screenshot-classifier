@@ -107,6 +107,20 @@ PC 截图来自"国家医疗保障个人网厅"，目前见到两种页面：
 
 局限：信息页只有 1 张样本；首页如果加载成功、没有提示框，只会切出按钮；遮罩弹窗如果正好盖住按钮，按钮切不出来。
 
+## 输出 JSON 与字段映射（`schema/`、`normalize.py`）
+
+所有页面输出同一种 JSON（示例见 `schema/output_example.json`，数据虚构），每张原图一个 `per_image` 条目：
+
+| 部分 | 内容 |
+|---|---|
+| `source` | 手机 / PC、截图形态、页面类型、有无水印、切成几块 |
+| `status` | `page` 页面本身状态（ok / fetch_failed / query_failed / no_record / loading / not_data_page）；`process` 处理结果；`message` / `detail` 失败提示与原因原文；`flags` 提醒标记 |
+| `identity` | name / phone / id_last4，来自正文或水印 |
+| `tables` | 标准接口：固定列，每种页面只填自己有的列，其余 `""`；值已规范化；失败页没有行 |
+| `raw` | 按页面类型的原始层：页面原文标签 → OCR 原文，不取舍、不规范化；每条记录一个对象 |
+
+`schema/page_types.json` 给出每种页面（参保记录详情 / 参保记录查询 / 参保查询 / 查询失败 / App 首页 / 医保码 / 网厅首页 / 网厅个人参保信息）上每个字段写到 JSON 的位置和规范化方式。`normalize.py`：日期 → `YYYY-MM-DD`，金额 → 两位小数（占位符原样），医保账户余额原样，身份证号 → `前3***后4`，id_last4 取末 4 位（保留 X）。
+
 ## 用法
 
 ```bash
