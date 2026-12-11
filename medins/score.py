@@ -17,7 +17,7 @@ Images are matched by `image` (file name), persons by person_id. Reported:
                the same per page type
   identity     per person: name / phone / id_last4
 -o writes every wrong / missed / extra cell and every wrong page-level item, for review.
-Values are compared after removing whitespace; both sides are already normalized by the schema.
+Values are compared after removing whitespace, with full- and half-width punctuation counted as the same.
 """
 from __future__ import annotations
 
@@ -31,8 +31,12 @@ KEYS = ("name", "phone", "id_last4")
 FAILED = {"query_failed", "fetch_failed"}
 
 
+WIDTH = str.maketrans("（）：；，！？［］", "():;,!?[]")
+
+
 def norm(v) -> str:
-    return re.sub(r"\s", "", str(v or ""))
+    """Whitespace removed; full- and half-width punctuation compared as the same ("居民（成年）" == "居民(成年)")."""
+    return re.sub(r"\s", "", str(v or "")).translate(WIDTH)
 
 
 def rows_of(entry) -> list[dict]:
