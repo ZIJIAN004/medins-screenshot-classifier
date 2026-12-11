@@ -224,6 +224,15 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
             status["page"] = "not_data_page"
         if any("*" in r.get("医保账户余额", "") for r in rows):
             status["flags"].append("value_masked")
+        cut = getattr(prep, "card_cut", None) or {}
+        if page_type == "app_record_list" and (cut.get("top") or cut.get("bottom")):
+            status["flags"].append("card_cut")
+            # mark the record only when OCR gave one record per card piece, so the first / last record is that piece
+            if raw and len(raw) == cut.get("pieces"):
+                if cut.get("top_sent"):
+                    raw[0]["_截断"] = True
+                if cut.get("bottom_sent"):
+                    raw[-1]["_截断"] = True
     tables = []
     if rows:
         tables.append({"name": "personal_info",

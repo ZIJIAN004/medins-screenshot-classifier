@@ -24,7 +24,7 @@ from PIL import Image
 from scipy import ndimage
 
 from .classify_screens import classify, has_watermark, watermark_mask
-from .split_cards import find_cards
+from .split_cards import edge_cuts, find_cards
 from .split_pc import PAD, plan
 
 
@@ -47,6 +47,9 @@ class Prepared:
     watermark: bool = False
     pc_page: str = ""      # home / info / unknown (pc only)
     parts: list[Part] = field(default_factory=list)
+    # cards cut off by the screenshot edge (phone short / long; used when the page turns out to be a record list):
+    # top / bottom = a cut card is there; *_sent = that piece went to OCR; pieces = card pieces that went to OCR
+    card_cut: dict = field(default_factory=dict)
 
 
 def remove_watermark(image: Image.Image) -> Image.Image:
@@ -87,9 +90,19 @@ def prepare(image: Image.Image) -> Prepared:
             prep.parts.append(Part("page", image))
         return prep
     prep = Prepared("phone", form, watermark=has_watermark(image))
-    if form == "long":
-        cards, _ = find_cards(np.asarray(image).astype(np.int16))
-        prep.parts = [Part(f"card{k}", image.crop((0, top, image.width, bottom))) for k, (top, bottom) in enumerate(cards, 1)]
+    if form in ("short", "long"):
+        rgb = np.asarray(image).astype(np.int16)
+        cards, bands = find_cards(rgb)
+        cut = edge_cuts(rgb, bands)
+        if form == "long":  # long: only find_cards' cards are sent; a cut piece shorter than a card is dropped
+            prep.parts = [Part(f"card{k}", image.crop((0, top, image.width, bottom))) for k, (top, bottom) in enumerate(cards, 1)]
+            sent = lambda piece: piece is not None and tuple(piece) in cards
+            pieces = len(cards)
+        else:  # short: the whole page is sent, every piece included
+            sent = lambda piece: piece is not None
+            pieces = cut["segments"]
+        prep.card_cut = {"top": cut["top"] is not None, "bottom": cut["bottom"] is not None,
+                         "top_sent": sent(cut["top"]), "bottom_sent": sent(cut["bottom"]), "pieces": pieces}
     if not prep.parts:
         prep.parts = [Part("page", image)]
     if prep.watermark:

@@ -38,9 +38,17 @@
 |---|---|
 | `status.page`：页面本身 | `ok` 正常 / `fetch_failed` 网厅获取信息失败 / `query_failed` App 查询失败（原因原文填 `detail`）/ `no_record` 暂无数据 / `loading` 加载中或被遮罩 / `not_data_page` 无参保数据的页面 |
 | `status.process`：我们的处理 | `ok` / `partial` 部分区域为空 / `ocr_failed` / `unclassified` 分不出类型 / `skipped` 小图丢弃 |
-| `status.flags`：提醒 | `id_unmasked` 证件号完整显示 / `identity_conflict` 正文与水印身份不一致 / `from_watermark` 身份来自水印 / `section_cut` PC 表格被截断 / `value_masked` 余额被隐藏 |
+| `status.flags`：提醒 | `id_unmasked` 证件号完整显示 / `identity_conflict` 正文与水印身份不一致 / `from_watermark` 身份来自水印 / `section_cut` PC 表格被截断 / `value_masked` 余额被隐藏 / `card_cut` 列表页首尾卡片被截图边缘截断 |
 
 页面状态和处理状态分开记，可以区分"网站本身失败"和"我们没识别出来"。
+
+### 卡片截断（`card_cut`）
+
+参保记录列表页上，完整的卡片上下都有灰色分隔带。最上面一张（标题栏到第一条分隔带之间）或最下面一张（最后一条分隔带到图片底边）如果比同图完整卡片矮 15% 以上，就判为被截图边缘截断（`medins/split_cards.py: edge_cuts`，只做检测，不改切分）。截断的卡片照常输出，不删除：
+
+- `status.flags` 加 `card_cut`；
+- 识别出的记录条数和卡片块数一致时，对应的 raw 记录加 `"_截断": true`；不一致（MinerU 漏了某张卡片）时只打标记，不猜是哪条。
+- 长截图里不到一张卡片高度（300 像素）的截断残片不送识别，只打标记。
 
 ## 规范化（`medins/normalize.py`，只作用于 `tables`）
 

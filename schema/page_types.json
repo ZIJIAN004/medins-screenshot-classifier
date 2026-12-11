@@ -144,7 +144,8 @@
       "identity_conflict": "正文与水印识别出的身份不一致",
       "from_watermark": "identity 来自水印投票",
       "section_cut": "PC 表格被截图底边截断",
-      "value_masked": "医保账户余额被小眼睛隐藏（****）"
+      "value_masked": "医保账户余额被小眼睛隐藏（****）",
+      "card_cut": "参保记录列表页最上面或最下面的卡片被截图边缘截断；能对应上时，该卡片在 raw 里带 \"_截断\": true"
     }
   }
 }

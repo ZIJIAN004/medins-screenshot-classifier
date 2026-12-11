@@ -48,6 +48,47 @@ def find_cards(rgb: np.ndarray, share: float = 0.5, min_band: int = 10, min_card
     return cards, bands
 
 
+def header_bottom(rgb: np.ndarray) -> int:
+    """First row below the blue title bar: one past the last row that is >= 50% blue (B - R >= 60) within the top
+    min(15% of the height, half the width); 0 when there is none. Not "the first non-blue row": the status bar's
+    black notch breaks the blue run above the title."""
+    height, width = rgb.shape[:2]
+    limit = int(min(0.15 * height, 0.5 * width))
+    rows = np.flatnonzero(((rgb[:limit, :, 2] - rgb[:limit, :, 0]) >= 60).mean(1) >= 0.5)
+    return int(rows[-1]) + 1 if rows.size else 0
+
+
+def edge_cuts(rgb: np.ndarray, bands, cut_share: float = 0.85):
+    """Cards cut off by the screenshot's top or bottom edge. Detection only: what gets cut out is still find_cards.
+
+    A complete card has a separator band right above and right below it. The edge segments are checked:
+      top    : between the title bar and the first band;   bottom: between the last band and the image bottom.
+    An edge segment holds a card piece when it is >= 5% of the width tall and mostly white; it is cut off when it is
+    shorter than cut_share (0.85) of a typical complete card (median of the cards with a band on both sides; the
+    tolerance keeps a card whose "查看详情" row alone is clipped as complete). With no complete card to compare, a
+    piece touching the image bottom counts as cut.
+    Returns {"top": (t, b) or None, "bottom": (t, b) or None, "segments": number of card pieces on the page}.
+    """
+    height, width = rgb.shape[:2]
+    white = rgb.mean(2) >= 250
+    is_piece = lambda t, b: b - t >= 0.05 * width and white[t:b].mean() >= 0.5
+    full = [s2 - e1 for (_, e1), (s2, _) in zip(bands, bands[1:]) if is_piece(e1, s2)]
+    typical = float(np.median(full)) if full else None
+    result = {"top": None, "bottom": None, "segments": len(full)}
+    if not bands:
+        return result
+    top = (header_bottom(rgb), int(bands[0][0]))
+    bottom = (int(bands[-1][1]), height)
+    for side, (t, b) in (("top", top), ("bottom", bottom)):
+        if not is_piece(t, b):
+            continue
+        result["segments"] += 1
+        short = (b - t) < cut_share * typical if typical else side == "bottom"
+        if short:
+            result[side] = (t, b)
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=Path)
