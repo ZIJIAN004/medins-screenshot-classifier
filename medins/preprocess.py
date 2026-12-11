@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .classify_screens import classify, has_watermark, watermark_mask
+from .classify_screens import DIM_MAX, DIM_MIN, classify, has_watermark, page_background, watermark_mask
 from .home_card import dash_rows
 from .split_cards import edge_cuts, find_cards
 from .split_pc import PAD, plan
@@ -60,6 +60,8 @@ class Prepared:
 
 
 WM_REACH = 13  # px around detected watermark strokes taken as watermark when faint gray
+WM_INK_MAX = 40   # darker than the local background by more than this = real text, not watermark (was lum < 215 on white)
+WM_INK_FULL = 35  # this much darker than the local background is drawn black
 WM_BG_WINDOW = 11      # local background = brightest value in an 11 x 11 window (strokes are 2-4 px thin)
 WM_DARKER = (7, 32)    # on a non-white background a watermark stroke core is 7-32 levels darker than it (measured
                        # 4-25 on the light-gray 查询失败原因 box; below 7 is JPEG noise that merges into blobs, the faint
@@ -101,15 +103,25 @@ def remove_watermark(image: Image.Image) -> Image.Image:
 
 
 def watermark_image(image: Image.Image, scale: float = 0.5) -> Image.Image:
-    """The watermark alone, dark on white, darkness graded by the original gray level (reads far better in OCR
-    than a hard black/white stroke mask), downscaled to half size."""
+    """The watermark alone, dark on white, downscaled to half size. Darkness is graded by how much darker a pixel is
+    than its local background (not by absolute gray level): a stroke crossing a light-gray divider or box keeps its
+    contrast (P3: the slanted top stroke of "壬" lay on a divider and faded, read as "王"), and a page dimmed by a
+    modal mask is scaled back to white first (it came out blank)."""
     rgb = np.asarray(image.convert("RGB")).astype(float)
-    lum, spread = rgb.mean(2), rgb.max(2) - rgb.min(2)
+    bg = page_background(rgb.astype(np.int16))
+    if DIM_MIN <= bg < DIM_MAX:
+        rgb = np.clip(rgb * (255.0 / bg), 0, 255)
+    rgb16 = rgb.astype(np.int16)
+    strokes, _ = watermark_strokes(image, rgb16)
+    lum = rgb.mean(2)
+    bg_lum = ndimage.maximum_filter(lum, WM_BG_WINDOW)
+    darker = bg_lum - lum
+    near_text = ndimage.minimum_filter(lum, 5) < bg_lum - WM_TEXT_GAP  # anti-aliased edges of real text
     # the stroke mask drops the thick joints and crossings of a glyph (they fail its 7x7 "flat" test); a 5x5 reach left
     # them white and broke the glyph (P2: "6" read as "3" in 7 of 9 copies); WM_REACH covers the widest joint
-    near = ndimage.binary_dilation(watermark_mask(image), np.ones((WM_REACH, WM_REACH)))
-    band = near & (spread < 25) & (lum >= 215) & (lum < 250)
-    out = np.where(band, 255 - np.clip((250 - lum) / 35, 0, 1) * 255, 255).astype(np.uint8)
+    near = ndimage.binary_dilation(strokes, np.ones((WM_REACH, WM_REACH)))
+    keep = near & ((rgb.max(2) - rgb.min(2)) < 25) & (darker <= WM_INK_MAX) & ~near_text
+    out = np.where(keep, 255 - np.clip(darker / WM_INK_FULL, 0, 1) * 255, 255).astype(np.uint8)
     out = Image.fromarray(out)
     return out.resize((max(1, int(out.width * scale)), max(1, int(out.height * scale))), Image.LANCZOS)
 

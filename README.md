@@ -47,7 +47,7 @@ medins/
   mineru.py             MinerU Agent 接口客户端（免 token，重试）
   extract.py            MinerU Markdown → 页面类型、状态、raw、标准表、身份；水印身份投票
   _md_rules.py          Markdown 标签/值解析规则（处理 MinerU 表格错位等）
-  identity.py           按人投票确定身份（提交信息 ×2、水印 ×1、页面未打码值 ×1），写回每张图
+  identity.py           按人投票确定身份（只看截图：水印 ×1、页面未打码值 ×1；文件夹名不参与），写回每张图
   pipeline.py           整批调度：多进程预处理，处理完立刻交给 32 并发线程池调 MinerU，再解析、按人投票、按人输出
   score.py              对照人工标注打分：页面类型、状态、失败原因、逐字段准确率、身份
 tests/

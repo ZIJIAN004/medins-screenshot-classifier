@@ -31,8 +31,8 @@ def test_unmasked_id_on_page_votes_and_tables_stay_masked():
 
 def test_masked_name_follows_vote():
     pages = [page("张*例"), page("张示例")]
-    out, rows = run_person("张示例13800000000", dict(EMPTY_ID), pages)
-    assert out["identity"]["name"] == "张示例" and out["identity"]["phone"] == "13800000000"
+    out, rows = run_person("文件夹随便起的名字", dict(EMPTY_ID), pages)
+    assert out["identity"]["name"] == "张示例"
     assert rows[0]["参保人员姓名"] == "张*例"  # masked positions kept
     assert pages[0]["identity"]["name"] == "张示例"
 
@@ -41,4 +41,12 @@ def test_failed_pages_do_not_vote():
     failed = {"image": "y.png", "source": {"page_type": ""}, "identity": dict(EMPTY_ID), "tables": [], "raw": [],
               "status": {"page": "", "message": "", "detail": "", "process": "ocr_failed", "flags": []}}
     out = Runner()._person(PersonInput("p", "张示例"), dict(EMPTY_ID), [], [failed])
-    assert out["identity"]["name"] == "张示例" and failed["identity"] == EMPTY_ID
+    assert out["identity"] == EMPTY_ID and failed["identity"] == EMPTY_ID
+
+
+def test_folder_name_never_votes():
+    # the folder is named after someone else entirely; only the screenshots decide
+    pages = [page("张示例")]
+    out, _ = run_person("李别人-某银行-13900000000", {"name": "张示例", "phone": "13800000000", "id_last4": ""}, pages)
+    assert out["identity"]["name"] == "张示例" and out["identity"]["phone"] == "13800000000"
+    assert "李别人" not in str(out["identity_votes"]) and "13900000000" not in str(out["identity_votes"])

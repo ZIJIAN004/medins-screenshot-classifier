@@ -25,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .extract import HEADERS, MAPPING, detect_page, extract, vote_watermark
-from .identity import apply_vote, given_identity, person_vote
+from .identity import apply_vote, person_vote
 from .mineru import MinerUAgent
 
 WM_SAMPLES = 3
@@ -182,15 +182,14 @@ class Runner:
             # tables show IDs masked (前3***后4); an ID the page shows in full must still vote as unmasked
             shown = e.pop("_id_shown")
             ballots.append({"personal_info": [{**r, "身份证号": shown} if shown and r.get("身份证号") else r for r in rows]})
-        given = given_identity(person.folder)
-        voted, votes = person_vote(given, wm, ballots)
+        voted, votes = person_vote(wm, ballots)
         for e, v in zip(pages, views):
             apply_vote(v, voted)
             it = iter(v["personal_info"])
             for t in e["tables"]:
                 t["rows"] = [[row[h] for h in t["headers"]] for row in (next(it) for _ in t["rows"])]
             e["identity"], e["status"]["flags"] = dict(voted), v["flags"]
-        out = {"person": {"person_id": person.person_id, "folder": person.folder, **given},
+        out = {"person": {"person_id": person.person_id, "folder": person.folder},
                "identity": voted, "identity_votes": votes, "watermark_identity": wm, "per_image": per_image,
                "page_summary": page_summary(per_image), "summary": summarize(per_image)}
         if self.keep_markdown:
@@ -277,7 +276,7 @@ def load_manifest(img_dir: Path, manifest: Path) -> list[PersonInput]:
     """Flat image dir + manifest [{"image", "person", "person_folder"}] (the eval set)."""
     groups: dict[str, PersonInput] = {}
     for x in json.loads(manifest.read_text(encoding="utf-8")):
-        # person_folder = the submitted folder name (its name / phone vote); without it the person key is that name
+        # person_folder only groups images into one person; it never votes on identity
         p = groups.setdefault(x["person"], PersonInput(x["person"], x.get("person_folder") or x["person"]))
         p.images.append(ImageInput(x["image"], (img_dir / x["image"]).read_bytes()))
     return [groups[k] for k in sorted(groups)]

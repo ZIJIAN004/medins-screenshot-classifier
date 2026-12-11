@@ -1,14 +1,14 @@
 """One identity (name / phone / id_last4) per person, voted over all of the person's pages; the name / ID shown on
 each page then follows the vote.
 
-    voted, votes = person_vote(given_identity(folder), watermark_vote, results)
+    voted, votes = person_vote(watermark_vote, results)
     apply_vote(result, voted)   # per page result {"personal_info": [rows]} -> rows corrected, result["flags"]
 
-Votes: the name in the submitted folder name x2, the watermark vote x1, every page showing the value unmasked x1.
-Phone: the one in the watermark (the person on the screenshot, as the annotation does); the folder-name phone (the
-submitter's contact, differs for 2 of 7 eval persons) is used only when the watermark has none. Masked values ("王*航", "320***********2119") are easily misread, so they do not vote while any unmasked source
-exists (only then do their visible characters vote); they follow the result: the * positions are kept and every
-other character is rewritten from the vote. Name ties go to the submitted name.
+Only the screenshots vote: the watermark vote x1, every page showing the value unmasked x1. Folder / archive names
+are never used (whoever sends the screenshots names them freely). Phone comes from the watermark only. Masked values
+("王*航", "320***********2119") are easily misread, so they do not vote while any unmasked source exists (only then do
+their visible characters vote); they follow the result: the * positions are kept and every other character is
+rewritten from the vote. Ties go to the watermark value.
 No package-relative imports: the MinerU pipeline imports this file directly from the medins/ directory.
 """
 from __future__ import annotations
@@ -17,16 +17,6 @@ import re
 from collections import Counter
 
 KEYS = ("name", "phone", "id_last4")
-GIVEN_WEIGHT = 2
-NAME_HEAD = re.compile(r"^[一-龥·]{2,6}")
-PHONE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
-
-
-def given_identity(folder: str) -> dict:
-    """"王某某-某银行-13800000000" / "张三13800000000" / "张三.zip" -> submitted name / phone."""
-    stem = re.sub(r"\.(zip|rar|7z)$", "", folder or "")
-    m, p = NAME_HEAD.match(stem), PHONE.search(stem)
-    return {"name": m.group(0) if m else "", "phone": p.group(0) if p else ""}
 
 
 def fill_masked(shown: str, voted: str) -> str | None:
@@ -41,15 +31,11 @@ def fill_masked(shown: str, voted: str) -> str | None:
     return "".join(a if a == "*" else b for a, b in zip(shown, voted))
 
 
-def person_vote(given: dict, wm: dict, results) -> tuple[dict, dict]:
+def person_vote(wm: dict, results) -> tuple[dict, dict]:
     """results: the person's page results, each {"personal_info": [{"参保人员姓名", "身份证号", ...}]}.
     Returns (identity, votes per field)."""
     main = {k: Counter() for k in KEYS}
     masked = {k: Counter() for k in KEYS}
-    if given.get("name"):
-        main["name"][given["name"]] += GIVEN_WEIGHT
-    if given.get("phone") and not wm.get("phone"):
-        main["phone"][given["phone"]] += 1
     for k in KEYS:
         if wm.get(k):
             main[k][wm[k]] += 1
@@ -69,7 +55,7 @@ def person_vote(given: dict, wm: dict, results) -> tuple[dict, dict]:
             continue
         best = max(c.values())
         tied = [v for v in c if c[v] == best]
-        out[k] = given["name"] if k == "name" and given.get("name") in tied else tied[0]
+        out[k] = wm[k] if wm.get(k) in tied else tied[0]
     return out, votes
 
 

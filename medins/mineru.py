@@ -69,12 +69,12 @@ class MinerUAgent:
                     time.sleep(min(30, 2 ** attempt) + random.random())
         raise MinerUError(f"{name}: {err!r}"[:300])
 
-    def _request(self, method: str, url: str, want_json: bool = True, **kw):
+    def _request(self, method: str, url: str, want_json: bool = True, session=None, **kw):
         """One HTTP request, retried while MinerU throttles it."""
         for attempt in range(THROTTLE_RETRIES):
             _Cooldown.wait()
             try:
-                r = self.session.request(method, url, **kw)
+                r = (session or self.session).request(method, url, **kw)
                 if r.status_code == 429 or r.status_code >= 500:
                     raise Throttled(f"HTTP {r.status_code}: {r.text[:80]!r}")
                 r.raise_for_status()
@@ -103,6 +103,63 @@ class MinerUAgent:
             state = self._request("GET", f"{self.base}/{task['task_id']}", timeout=60).get("data") or {}
             if state.get("state") == "done":
                 return self._request("GET", state["markdown_url"], want_json=False, timeout=60).text
+            if state.get("state") == "failed":
+                raise MinerUError(f"task failed: {state.get('err_msg', '')}")
+            if time.time() - t0 > self.task_timeout:
+                raise MinerUError("task timeout")
+
+
+STANDARD = "https://mineru.net/api/v4"
+
+
+def load_token() -> str:
+    """MINERU_TOKEN, else the file ~/.mineru_token (kept out of the repository)."""
+    import os
+    from pathlib import Path
+    token = os.environ.get("MINERU_TOKEN", "").strip()
+    path = Path.home() / ".mineru_token"
+    if not token and path.exists():
+        token = path.read_text(encoding="utf-8").strip()
+    if not token:
+        raise MinerUError("standard API needs a token: set MINERU_TOKEN or write it to ~/.mineru_token")
+    return token
+
+
+class MinerUStandard(MinerUAgent):
+    """MinerU standard (precise) API, token required; same parse(data, name) -> Markdown as MinerUAgent.
+
+    model: "pipeline" (MinerU default) or "vlm". Flow per file: POST /file-urls/batch (one file) -> PUT the bytes to the
+    signed URL -> poll GET /extract-results/batch/{id} -> download the result zip and read its .md.
+    """
+
+    def __init__(self, model: str = "pipeline", token: str | None = None, retries: int = 3, task_timeout: float = 600,
+                 poll: float = 3.0):
+        super().__init__(base=STANDARD, retries=retries, task_timeout=task_timeout, poll=poll)
+        self.model = model
+        self.session.headers["Authorization"] = f"Bearer {token or load_token()}"
+        self.plain = requests.Session()  # signed upload / download URLs must not carry the token
+
+    def _parse_once(self, data: bytes, name: str) -> str:
+        import io
+        import zipfile
+        body = {"files": [{"name": name}], "model_version": self.model, "enable_table": True, "language": "ch",
+                "enable_formula": False}
+        r = self._request("POST", f"{self.base}/file-urls/batch", json=body, timeout=60)
+        if r.get("code") != 0:
+            raise MinerUError(f"submit {r.get('code')} {r.get('msg')}")
+        batch, url = r["data"]["batch_id"], r["data"]["file_urls"][0]
+        self._request("PUT", url, want_json=False, session=self.plain, data=data, timeout=120)
+        t0 = time.time()
+        while True:
+            time.sleep(self.poll)
+            g = self._request("GET", f"{self.base}/extract-results/batch/{batch}", timeout=60)
+            items = (g.get("data") or {}).get("extract_result") or []
+            state = items[0] if items else {}
+            if state.get("state") == "done":
+                z = self._request("GET", state["full_zip_url"], want_json=False, session=self.plain, timeout=120)
+                with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
+                    md = next((n for n in zf.namelist() if n.endswith(".md")), None)
+                    return zf.read(md).decode("utf-8") if md else ""
             if state.get("state") == "failed":
                 raise MinerUError(f"task failed: {state.get('err_msg', '')}")
             if time.time() - t0 > self.task_timeout:
