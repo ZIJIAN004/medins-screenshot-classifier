@@ -59,6 +59,7 @@ class Prepared:
     dash_rows: dict | None = None
 
 
+WM_REACH = 13  # px around detected watermark strokes taken as watermark when faint gray
 WM_BG_WINDOW = 11      # local background = brightest value in an 11 x 11 window (strokes are 2-4 px thin)
 WM_DARKER = (7, 32)    # on a non-white background a watermark stroke core is 7-32 levels darker than it (measured
                        # 4-25 on the light-gray 查询失败原因 box; below 7 is JPEG noise that merges into blobs, the faint
@@ -104,7 +105,9 @@ def watermark_image(image: Image.Image, scale: float = 0.5) -> Image.Image:
     than a hard black/white stroke mask), downscaled to half size."""
     rgb = np.asarray(image.convert("RGB")).astype(float)
     lum, spread = rgb.mean(2), rgb.max(2) - rgb.min(2)
-    near = ndimage.binary_dilation(watermark_mask(image), np.ones((5, 5)))
+    # the stroke mask drops the thick joints and crossings of a glyph (they fail its 7x7 "flat" test); a 5x5 reach left
+    # them white and broke the glyph (P2: "6" read as "3" in 7 of 9 copies); WM_REACH covers the widest joint
+    near = ndimage.binary_dilation(watermark_mask(image), np.ones((WM_REACH, WM_REACH)))
     band = near & (spread < 25) & (lum >= 215) & (lum < 250)
     out = np.where(band, 255 - np.clip((250 - lum) / 35, 0, 1) * 255, 255).astype(np.uint8)
     out = Image.fromarray(out)
