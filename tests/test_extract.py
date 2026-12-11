@@ -67,3 +67,10 @@ def test_pc_home_refresh_icon_not_in_button_text():
 def test_short_list_page_detected_by_view_details():
     md = "## I示例省示例市\n\n单位名称 示例社区\n\n参保险种 城乡居民基本医疗保险\n\n## 查看详情\n"
     assert extract(md, PHONE)["page_type"] == "app_record_list"
+
+
+def test_truncated_region_ellipsis_written_one_way():
+    from medins.extract import normalize_row
+    for read in ("示例..", "示例。。", "示例⋯", "示例…"):
+        assert normalize_row({"参保地": read})["参保地"] == "示例…"
+    assert normalize_row({"参保单位名称": "示例.."})["参保单位名称"] == "示例.."  # only the region column
