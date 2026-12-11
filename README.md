@@ -47,7 +47,6 @@ medins/
   mineru.py             MinerU Agent 接口客户端（免 token，重试）
   extract.py            MinerU Markdown → 页面类型、状态、raw、标准表、身份；水印身份投票
   _md_rules.py          Markdown 标签/值解析规则（处理 MinerU 表格错位等）
-  pipeline.py           按人组织的完整流程：预处理 → 并发调 MinerU → 解析 → 按人输出
 tests/
   test_extract.py       解析回归测试（虚构数据）
 schema/
@@ -69,7 +68,6 @@ python -m medins.classify_screens <图片文件夹> --list   # 逐张：类型�
 python -m medins.split_cards <输出目录> 长图1.jpg 长图2.jpg   # 每张卡片存为 <文件名前8位>_card<k>.png
 python -m medins.split_pc <输出目录> pc1.png pc2.jpg         # 打印 home/info/unknown，区域存为 <文件名前8位>_<区域名>.png
 python -m medins.normalize                               # 规范化自测
-python -m medins.pipeline <文件夹或.zip> -o result.json    # 完整流程；每个子文件夹一个人，名为"姓名"或"姓名-手机号"
 python -m pytest tests                                   # 解析回归测试
 ```
 
