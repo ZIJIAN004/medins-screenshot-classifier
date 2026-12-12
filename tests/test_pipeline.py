@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from medins.extract import HEADERS
-from medins.pipeline import EMPTY_ID, PersonInput, Runner, card_title
+from medins.pipeline import EMPTY_ID, PersonInput, Runner, card_title, prepare_one
 from medins.preprocess import without_title_bar
 
 
@@ -66,6 +66,64 @@ def test_card_title_retry(form, prefix, retry, expected):
     assert row["参保地"] == expected + title
     assert row["参保单位名称"] == "示例学校"
     assert body in state["mds"][0]
+
+
+@pytest.fixture(scope="module")
+def single_screen():
+    screen = Image.new("RGB", (1000, 2100), (247, 247, 247))
+    screen.paste("#1565c0", (0, 0, 1000, 250))
+    screen.paste(Image.open(io.BytesIO(card_png([40]))), (0, 275))
+    buffer = io.BytesIO()
+    screen.save(buffer, "PNG")
+    prep = prepare_one(buffer.getvalue())
+    assert prep["single_bounds"] == (275, 925)
+    assert not prep["whole_png"]
+    return prep
+
+
+@pytest.mark.parametrize("case", ["normal", "missing", "prefix", "body", "date", "edge", "detail", "home", "empty"])
+def test_single_screen_routing(single_screen, case):
+    title = "陕西省渭南市富平县"
+    body = "单位名称：示例学校\n\n参保险种：城乡居民基本医疗保险\n\n参保状态：暂停参保\n\n本次参保日期：2009-12-01"
+    complete = title + "\n\n" + body
+    card = {"missing": body, "prefix": "一" + complete, "body": title,
+            "date": complete.replace("2009-12-01", "错误日期")}.get(case, complete)
+    text = {"detail": "参保记录详情", "home": "国家医保服务平台\n参保记录查询",
+            "empty": "参保记录查询\n暂无记录"}.get(case, "参保记录查询\n\n" + card)
+    prep = dict(single_screen)
+    if case == "edge":
+        prep["card_cut"] = dict(prep["card_cut"], bottom=True, bottom_sent=True)
+    runner = Runner(std_model=None)
+    runner.std_model = "vlm"
+    calls = []
+
+    def submit(read, png, name):
+        assert read == runner._parse_std
+        calls.append(name)
+        image = Image.open(io.BytesIO(png))
+        assert image.size == ((1000, 2100) if case == "detail" else (1000, 650))
+        if case in ("prefix", "missing"):
+            assert image.getpixel((42, 80)) == (255, 255, 255)
+        response = Future()
+        response.set_result(title if case in ("prefix", "missing") else complete)
+        return response
+
+    runner._submit = submit
+    first = Future()
+    first.set_result(text)
+    name, cleaned, cut, raw = prep["parts"][0]
+    entry, state = runner._read(1, SimpleNamespace(file="test"), prep, [(name, cut, first, raw, cleaned)])
+    assert len(calls) == int(case not in ("normal", "home", "empty"))
+    if case in ("detail", "home", "empty"):
+        assert not state["as_cards"]
+        return
+    assert state["as_cards"]
+    result = runner._finish(entry, state, dict(EMPTY_ID))
+    assert result["source"]["page_type"] == "app_record_list"
+    table, = result["tables"]
+    values, = table["rows"]
+    row = dict(zip(table["headers"], values))
+    assert (row["参保地"], row["参保单位名称"], row["参保时间"]) == (title, "示例学校", "2009-12-01")
 
 
 def page(name="", id_masked="", id_shown="", process="ok"):

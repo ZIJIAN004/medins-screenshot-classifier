@@ -57,6 +57,7 @@ class Prepared:
     card_cut: dict = field(default_factory=dict)
     # short page cut into cards: the whole page (watermark cleaned), OCR'd instead if the cards are not a record list
     whole: Image.Image | None = None
+    single_bounds: tuple[int, int] | None = None
     # phone short page: rows of the 医保码 card showing a bare dash (medins.home_card; used on the App home page)
     dash_rows: dict | None = None
     # phone short page: which value cell of the 参保查询 card shows a bare dash (medins.home_card.value_dashes)
@@ -175,6 +176,17 @@ def watermark_image(image: Image.Image, scale: float = 0.5) -> Image.Image:
     return out.resize((max(1, int(out.width * scale)), max(1, int(out.height * scale))), Image.LANCZOS)
 
 
+def single_card_images(raw_png: bytes, bounds: tuple[int, int], watermark: bool) -> tuple[bytes, bytes]:
+    top, bottom = bounds
+    with Image.open(io.BytesIO(raw_png)) as page:
+        card = Part("card1", page.crop((0, top, page.width, bottom)))
+    original = card.png()
+    if not watermark:
+        return original, original
+    card.image = remove_watermark_full(card.image)
+    return original, card.png()
+
+
 def prepare(image: Image.Image) -> Prepared:
     image = image.convert("RGB")
     form = classify(*image.size)
@@ -209,6 +221,8 @@ def prepare(image: Image.Image) -> Prepared:
         else:  # detail / home / other pages: the whole page, every piece included
             sent, pieces = (lambda piece: piece is not None), cut["segments"]
         if form == "short":
+            if len(complete) == 1:
+                prep.single_bounds = tuple(complete[0])
             prep.dash_rows = dash_rows(rgb)
             prep.value_dashes = value_dashes(rgb)
             w = image.width  # title bar: 0.12-0.25 W from the top (9 of 9 eval 参保查询 / 查询失败 pages)

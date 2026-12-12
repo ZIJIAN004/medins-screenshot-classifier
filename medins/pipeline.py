@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from .extract import HEADERS, MAPPING, clean_md, detect_page, extract, is_record_card, region_after_title, vote_watermark
+from .extract import HEADERS, MAPPING, NO_RECORD, clean_md, detect_page, extract, flat, is_record_card, region_after_title, vote_watermark
 from ._md_rules import REGION, TITLE_PREFIX
 from .identity import apply_vote, person_vote
 from .mineru import MinerUAgent, MinerUError, MinerUStandard, load_token
@@ -73,7 +73,7 @@ def prepare_one(data: bytes) -> dict:
     return {"device": prep.device, "form": prep.form, "watermark": prep.watermark, "pc_page": prep.pc_page,
             "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut, p.png(raw=True)) for p in prep.parts], "wm_png": wm_png,
             "whole_png": whole_png, "dash_rows": prep.dash_rows, "value_dashes": prep.value_dashes,
-            "title_png": title_png}
+            "title_png": title_png, "single_bounds": prep.single_bounds}
 
 
 CARD_FIELDS = ("参保单位名称", "参保险种", "参保状态", "参保时间")       # every record card shows these
@@ -140,7 +140,8 @@ def card_score(md: str) -> int:
                 for r in t["rows"]]
     except Exception:
         return 0
-    return max((sum(bool(r.get(c)) for c in CARD_FIELDS) for r in rows), default=0)
+    return max((sum(bool(row.get(field)) for field in CARD_FIELDS if field != "参保时间")
+                + bool(DATE.match(row.get("参保时间", ""))) for row in rows), default=0)
 
 
 def fields_ok(md: str, view: dict, needed) -> bool:
@@ -286,7 +287,21 @@ class Runner:
             except Exception as e:
                 failed += 1; errors.append(repr(e)[:200]); mds.append("")
         used_std = bool(prep.get("std_parts"))
-        is_cards = prep["device"] == "phone" and (prep["form"] in ("long", "card") or bool(prep.get("whole_png")))
+        single_list = (bool(self.std_model) and prep.get("single_bounds") is not None and len(parts) == 1
+                       and detect_page(mds[0], SimpleNamespace(**prep)) == "app_record_list"
+                       and not NO_RECORD.search(flat(mds[0])))
+        if single_list:
+            from .preprocess import single_card_images
+
+            raw, cleaned = single_card_images(parts[0][3], prep["single_bounds"], prep["watermark"])
+            parts = [("card1", False, parts[0][2], raw, cleaned)]
+            cut = prep["card_cut"]
+            if cut.get("top") or cut.get("bottom"):
+                mds = [self._std_many([(cleaned, f"{img.file}_card1.png")])[0] or ""]
+                failed = int(not mds[0].strip())
+                prep = {**prep, "std_parts": True, "card_cut": dict(cut, top_sent=False, bottom_sent=False, pieces=1)}
+                used_std = True
+        is_cards = prep["device"] == "phone" and (prep["form"] in ("long", "card") or bool(prep.get("whole_png")) or single_list)
         if is_cards:
             mds = [card_title_first(md) for md in mds]
         if self.std_model and is_cards:
@@ -334,7 +349,7 @@ class Runner:
                 mds[j] = md
             used_std = self._retry_titles(mds, parts, img.file) or used_std
         mds = [m for m in mds if m] if failed < len(parts) else mds
-        n_parts, as_cards = len(parts), False
+        n_parts, as_cards = len(parts), single_list
         if prep.get("whole_png"):  # a short page sent as separate cards
             seen = detect_page("\n\n".join(mds), SimpleNamespace(**prep)) if failed < n_parts else "failed"
             # a list only if some card looks like a record card; white cards of another page (医保码: barcode card +
@@ -350,7 +365,7 @@ class Runner:
             n_parts, prep = 1, {**prep, "card_cut": {}}
             source["parts"] = 1
             used_std = False
-        if (self.std_model and prep["device"] == "phone" and prep["form"] == "short" and not prep.get("whole_png")
+        if (self.std_model and not as_cards and prep["device"] == "phone" and prep["form"] == "short" and not prep.get("whole_png")
                 and len(parts) == 1 and failed < n_parts):
             # a detail page read without one of its fixed fields -> the whole page once more through the standard API
             view = {k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes")}
