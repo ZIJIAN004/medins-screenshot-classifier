@@ -140,3 +140,10 @@ def test_record_card_vs_other_white_cards():
     assert is_record_card("查看详情")
     assert not is_record_card("# □ □正 CS中国医疗保障\n\n每隔1分钟自动刷新(9s)\n\n参保地\n\n示例工业园区")  # 医保码 barcode card
     assert not is_record_card("<!-- image-->\n\n修改密码\n\n<!-- image-->\n\n授权管理")  # 医保码 menu card
+
+
+def test_card_title_bar_read_as_dash():
+    md = ("# 参保记录查询\n\n## -示例省示例市本级\n\n<table><tr><td>单位名称</td><td>示例大学</td></tr>"
+          "<tr><td>参保险种</td><td>城乡居民基本医疗保险</td></tr><tr><td>参保状态</td><td>暂停参保</td></tr>"
+          "<tr><td>本次参保日期</td><td>2015-11-01</td></tr></table>\n")
+    assert row(extract(md, PHONE))[0]["参保地"] == "示例省示例市本级"
