@@ -21,6 +21,37 @@ def card_png(bars):
     return buffer.getvalue()
 
 
+@pytest.mark.parametrize("header,reply,expected", [
+    ("## 示例市", None, "示例市"),
+    ("个人账户信息 示例县", None, "示例县"),
+    ("", "## 示例市", "示例市"),
+    ("", "示例市\n另一县", ""),
+    ("", None, ""),
+])
+def test_pc_account_picker(header, reply, expected):
+    runner = Runner(std_model=None)
+    runner.std_model = "vlm"
+    calls = []
+
+    def standard(jobs):
+        calls.extend(jobs)
+        return [reply]
+
+    runner._std_many = standard
+    png = card_png([])
+    first = Future()
+    first.set_result(header + "\n<table><tr><td>医保账户余额</td><td>0.00</td></tr></table>")
+    prep = dict(device="pc", form="pc", pc_page="info", watermark=False, card_cut={})
+    entry, state = runner._read(1, SimpleNamespace(file="test"), prep, [("section2", False, first, png, png)])
+    assert len(calls) == int(not header)
+    if calls:
+        assert Image.open(io.BytesIO(calls[0][0])).size == (400, 80)
+    table, = runner._finish(entry, state, dict(EMPTY_ID))["tables"]
+    row = dict(zip(table["headers"], table["rows"][0]))
+    assert row["参保地"] == expected
+    assert row["医保账户余额"] == "0.00"
+
+
 def test_title_bar_removal_is_local_and_unambiguous():
     image = Image.open(io.BytesIO(without_title_bar(card_png([40, 600]))))
     assert image.getpixel((42, 80)) == (255, 255, 255)
@@ -124,6 +155,42 @@ def test_single_screen_routing(single_screen, case):
     values, = table["rows"]
     row = dict(zip(table["headers"], values))
     assert (row["参保地"], row["参保单位名称"], row["参保时间"]) == (title, "示例学校", "2009-12-01")
+
+
+@pytest.mark.parametrize("eye,reply,expected,calls", [
+    ("closed", None, "****", 0),
+    ("open", "医保钱包额度 1.00\n职工医保个人账户余额 2.00", "2.00", 1),
+    ("open", None, "", 1),
+    ("unknown", None, "****", 0),
+])
+def test_home_amount_retry(eye, reply, expected, calls):
+    runner = Runner(std_model=None)
+    runner.std_model = "vlm"
+    requests = []
+
+    def standard(jobs):
+        requests.extend(jobs)
+        assert Image.open(io.BytesIO(jobs[0][0])).size == (1000, 200)
+        return [reply]
+
+    runner._std_many = standard
+    prep = dict(device="phone", form="short", watermark=False, card_cut={},
+                dash_rows=dict(eye=eye, bounds=(100, 300)))
+    first = Future()
+    first.set_result("国家医保服务平台\n医保码（医保电子凭证）\n示例市\n医保钱包额度 ****\n职工医保个人账户余额 ****\n扫一扫")
+    entry, state = runner._read(1, SimpleNamespace(file="home"), prep, [("page", False, first, card_png([]), b"")])
+    result = runner._finish(entry, state, dict(EMPTY_ID))
+    assert len(requests) == calls
+    assert result["tables"][0]["rows"][0][HEADERS.index("医保账户余额")] == expected
+    assert ("value_unread" in result["status"]["flags"]) == (not expected)
+
+
+def test_query_retry_keeps_existing_value():
+    runner = Runner(std_model=None)
+    runner._std_many = lambda jobs: ["0.00\n\n职工医保个人账户 余额(元)\n月缴费基数 123.00"]
+    prep = dict(device="phone", form="short", value_dashes={"right": "--"})
+    md = "参保查询\n示例市\n职工医保个人账户余额(元)\n月缴费基数(元)\n参保状态 正常参保"
+    assert runner._retry_amounts("app_insurance_query", md, prep, b"", "query") == {"医保账户余额": "0.00"}
 
 
 def page(name="", id_masked="", id_shown="", process="ok"):

@@ -31,16 +31,44 @@ def white_bands(rgb: np.ndarray) -> list[tuple[int, int]]:
     return runs
 
 
+def find_eye(rgb: np.ndarray, bands: list[tuple[int, int]]) -> dict:
+    width = rgb.shape[1]
+    candidates = []
+    for top, bottom in bands:
+        if bottom - top > .30 * width:
+            continue
+        area = rgb[top:(top + bottom) // 2, int(width * .72):]
+        gray = (np.ptp(area, axis=2) < 22) & (area.min(2) > 145) & (area.max(2) < 234)
+        labels, _ = ndimage.label(gray, np.ones((3, 3)))
+        for number, box in enumerate(ndimage.find_objects(labels), 1):
+            icon = labels[box] == number
+            height, size = icon.shape
+            if not .022 * width < size < .06 * width:
+                continue
+            holes = (ndimage.binary_fill_holes(icon) ^ icon).mean()
+            if holes > .03 and .55 < height / size < .95:
+                state = "open"
+            elif holes == 0 and .28 < height / size < .57 and .2 < icon.mean() < .58:
+                state = "closed"
+            else:
+                continue
+            candidates.append({"eye": state, "bounds": (top, bottom)})
+    return candidates[0] if len(candidates) == 1 else {}
+
+
 def dash_rows(rgb: np.ndarray) -> dict | None:
     h, w = rgb.shape[:2]
     bands = white_bands(rgb)
     if not bands:
         return None
+    eye = find_eye(rgb, bands)
+    if eye:
+        bands = [eye["bounds"]]
     x0 = int(w * 0.6)
     for top, bottom in bands:
         ink = rgb[top:bottom, x0:].min(2) < 200
         lab, _ = ndimage.label(ink)
-        found = {"upper": False, "lower": False}
+        found = {"upper": False, "lower": False, **eye}
         for sl in ndimage.find_objects(lab):
             sh, sw = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
             if sh <= 0.012 * w and 0.025 * w <= sw <= 0.09 * w and sw >= 5 * sh:
@@ -48,7 +76,7 @@ def dash_rows(rgb: np.ndarray) -> dict | None:
                 found["upper" if centre < (top + bottom) / 2 else "lower"] = True
         if found["upper"] or found["lower"]:
             return found
-    return {"upper": False, "lower": False}
+    return {"upper": False, "lower": False, **eye}
 
 
 def value_dashes(rgb: np.ndarray) -> dict | None:
@@ -75,10 +103,10 @@ def value_dashes(rgb: np.ndarray) -> dict | None:
             if y1 - y0 <= 0.008 * w and x1 - x0 >= 0.008 * w and x1 - x0 >= 1.5 * (y1 - y0):
                 objs.append((y0, y1, x0, x1))
         objs.sort(key=lambda o: o[2])
-        groups = []  # strokes on the same line with gaps <= 0.006 W
+        groups = []
         for o in objs:
             g = groups[-1] if groups else None
-            if g and abs((o[0] + o[1]) - (g[-1][0] + g[-1][1])) <= 4 and o[2] - g[-1][3] <= 0.006 * w:
+            if g and abs((o[0] + o[1]) - (g[-1][0] + g[-1][1])) <= 4 and o[2] - g[-1][3] <= 0.008 * w:
                 g.append(o)
             else:
                 groups.append([o])

@@ -28,7 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from .extract import HEADERS, MAPPING, NO_RECORD, clean_md, detect_page, extract, flat, is_record_card, region_after_title, vote_watermark
+from .extract import (HEADERS, MAPPING, NO_RECORD, clean_md, detect_page, extract, flat, home_balance,
+                      is_record_card, pc_picker, region_after_title, vote_watermark)
 from ._md_rules import REGION, TITLE_PREFIX
 from .identity import apply_vote, person_vote
 from .mineru import MinerUAgent, MinerUError, MinerUStandard, load_token
@@ -195,6 +196,63 @@ class Runner:
                 out.append(None)
         return out
 
+    def _pc_region(self, parts, mds, filename):
+        from PIL import Image
+        accounts = [(part[3], md) for part, md in zip(parts, mds)
+                    if re.search(r"个人[账帐]户信息|医保账户余额", flat(md))]
+        if len(accounts) != 1:
+            return "", False
+        png, md = accounts[0]
+        region = pc_picker(md)
+        if region or not self.std_model:
+            return region, False
+        buffer = io.BytesIO()
+        with Image.open(io.BytesIO(png)) as image:
+            band = image.crop((int(image.width * .8), 0, image.width, min(image.height, max(1, int(image.width * .04)))))
+            band.resize((band.width * 2, band.height * 2), Image.Resampling.LANCZOS).save(buffer, "PNG")
+        reply = self._std_many([(buffer.getvalue(), f"{filename}_picker.png")])[0]
+        return pc_picker(reply or ""), True
+
+    def _retry_amounts(self, page, md, prep, png, filename):
+        if page == "app_home":
+            hints = prep.get("dash_rows") or {}
+            if hints.get("eye") != "open":
+                return {}
+            keys = ("医保钱包额度", "医保账户余额")
+            values = home_balance(clean_md(md), hints)
+            if values and all(values[:2]):
+                return {}
+            from PIL import Image
+            top, bottom = hints["bounds"]
+            buffer = io.BytesIO()
+            with Image.open(io.BytesIO(png)) as image:
+                image.crop((0, top, image.width, bottom)).save(buffer, "PNG")
+            png = buffer.getvalue()
+            missing = {key for index, key in enumerate(keys) if not values or not values[index]}
+        else:
+            keys = ("医保账户余额", "缴费基数")
+            tables = extract(md, SimpleNamespace(**prep))["tables"]
+            if not tables or len(tables[0]["rows"]) != 1:
+                return {}
+            row = dict(zip(tables[0]["headers"], tables[0]["rows"][0]))
+            missing = {key for key in keys if not row.get(key)}
+            if not missing:
+                return {}
+        retry = self._std_many([(png, f"{filename}_amounts.png")])[0]
+        if not retry:
+            return {}
+        text = clean_md(retry)
+        if page == "app_home":
+            values = home_balance(text, hints)
+            candidates = dict(zip(keys, values[:2])) if values else {}
+        else:
+            candidates = {}
+            for key, label in zip(keys, ("职工医保个人账户余额", "月缴费基数")):
+                match = re.search(rf"(?m)^{label}[：: ]+(-?\d[\d,]*(?:\.\d+)?)\s*$", text)
+                if match:
+                    candidates[key] = match[1]
+        return {key: value for key, value in candidates.items() if key in missing and value and "*" not in value}
+
     def _retry_titles(self, mds, parts, filename):
         from .preprocess import without_title_bar
 
@@ -287,6 +345,9 @@ class Runner:
             except Exception as e:
                 failed += 1; errors.append(repr(e)[:200]); mds.append("")
         used_std = bool(prep.get("std_parts"))
+        if prep.get("pc_page") == "info" and failed < len(parts):
+            region, used_std = self._pc_region(parts, mds, img.file)
+            prep = {**prep, "pc_region": region}
         single_list = (bool(self.std_model) and prep.get("single_bounds") is not None and len(parts) == 1
                        and detect_page(mds[0], SimpleNamespace(**prep)) == "app_record_list"
                        and not NO_RECORD.search(flat(mds[0])))
@@ -370,7 +431,13 @@ class Runner:
             # a detail page read without one of its fixed fields -> the whole page once more through the standard API
             view = {k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes")}
             joined = "\n\n".join(mds)
-            if detect_page(joined, SimpleNamespace(**view)) == "app_record_detail" and not fields_ok(joined, view, DETAIL_FIELDS):
+            page = detect_page(joined, SimpleNamespace(**view))
+            if page in ("app_home", "app_insurance_query"):
+                amounts = self._retry_amounts(page, joined, prep, parts[0][3], img.file)
+                if amounts:
+                    prep = {**prep, "amount_retry": amounts}
+                    used_std = True
+            if page == "app_record_detail" and not fields_ok(joined, view, DETAIL_FIELDS):
                 md = self._std_many([(parts[0][3], f"{img.file}_page_std.png")])[0]
                 if md and fields_ok(md, view, DETAIL_FIELDS):
                     mds, used_std = [md], True
@@ -398,7 +465,7 @@ class Runner:
         mds, prep, parts, source = state["mds"], state["prep"], state["parts"], state["source"]
         as_cards, failed, used_std = state["as_cards"], state["failed"], state["used_std"]
         try:
-            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes")})
+            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes", "amount_retry", "pc_region")})
             if as_cards:
                 view.form = "card"  # record-list cards, read like the cards of a long screenshot
             info = extract("\n\n".join(mds), view, wm)

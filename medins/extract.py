@@ -61,6 +61,7 @@ VARIANTS = str.maketrans({"別": "别", "険": "险", "險": "险", "類": "类"
 def clean_md(md: str) -> str:
     md = UNIT.sub("", md.replace("\\*", "*").translate(VARIANTS))
     md = md.replace("①", "").replace("ⓘ", "")
+    md = re.sub(r"职工医保个人账户[ \t]+余额|月缴费[ \t]+基数", lambda match: re.sub(r"\s", "", match[0]), md)
     md = MONEY_FIRST.sub(r"\2 \1", md)  # "0.00职工医保个人账户余额" -> label first
     md = NOISE.sub("", md)
     return re.sub(r"<table>.*?</table>", lambda m: unmerge_label_cells(m.group(0)), md, flags=re.S)
@@ -120,6 +121,16 @@ def lines(md: str) -> list[str]:
 
 
 TRUNCATED_REGION = re.compile(r"^[一-龥]{2,10}(?:\.+|…+)$")  # "苏州.." / "苏州工业…" / "苏州工业." (picker text cut off)
+
+
+def pc_picker(md: str) -> str:
+    header = re.split(r"<table\b|医保账户余额|缴费基数", md, maxsplit=1, flags=re.I)[0]
+    candidates = set()
+    for line in lines(header):
+        value = re.sub(r"^(?:个人[账帐]户信息|参保地)[:：]?", "", flat(line)).strip("◎▼▽∨⌄ ")
+        if REGION_WORD.fullmatch(value) or TRUNCATED_REGION.fullmatch(value):
+            candidates.add(value)
+    return candidates.pop() if len(candidates) == 1 else ""
 
 
 def region_after_title(md: str, title: str, look: int = 1) -> str:
@@ -202,18 +213,24 @@ def home_balance(md: str, dashes: dict | None) -> tuple[str, str, bool] | None:
     around the labels (wallet label, balance label, 0.00 / wallet label, 0.00, balance label) but keeps them in row
     order, so the 1st value is the wallet's and the 2nd the balance's. A row whose value is a bare dash comes out
     with no value at all; `dashes` (medins.home_card.dash_rows, from the pixels) says which row shows one."""
+    if dashes and dashes.get("eye") == "closed":
+        return "****", "****", False
     text = re.sub(r"<!--\s*image\s*-->", " ", md.replace("\\*", "*"))
     i = text.find("医保钱包额度")
     j = text.find("职工医保个人账户余额", i + 1) if i >= 0 else -1
     if i < 0 or j < 0:
+        if dashes and dashes.get("eye") == "open":
+            return "", "", True
         return None
     stop = HOME_STOP.search(text, j)
     seg = text[i:stop.start() if stop else j + 120]
     seg = re.sub(r"医保钱包额度|职工医保个人账户余额|[（(]\s*元\s*[)）]", " ", seg)
     vals = HOME_VALUE.findall(seg)
+    if dashes and dashes.get("eye") == "open":
+        vals = ["" if "*" in value else value for value in vals]
     up, low = bool(dashes and dashes.get("upper")), bool(dashes and dashes.get("lower"))
     if len(vals) >= 2:
-        return vals[0], vals[1], False
+        return vals[0], vals[1], not vals[1]
     if len(vals) == 1:
         if low and not up:
             return vals[0], "—", False
@@ -251,6 +268,9 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
                     status["flags"].append("id_unmasked")
         keep = allowed_columns(page_type)
         extra = {}
+        if page_type == "pc_insured_info" and getattr(prep, "pc_region", "") and conv and not conv[0].get("参保地"):
+            extra["参保地"] = prep.pc_region
+            raw = [{"<地区选择器>": prep.pc_region, **(raw[0] if raw else {})}, *raw[1:]]
         if page_type == "app_insurance_query":
             extra["参保地"] = region_after_title(md, "参保查询")
             title = next((l for l in lines(md) if re.search(r"医疗保险$|医保$", l) and len(l) <= 20), "")
@@ -258,6 +278,7 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
             # the two value cells above 职工医保个人账户余额 / 月缴费基数: a bare dash never comes out of MinerU
             vd = getattr(prep, "value_dashes", None) or {}
             dash = {"医保账户余额": vd.get("left", ""), "缴费基数": vd.get("right", "")}
+            dash.update(getattr(prep, "amount_retry", None) or {})
             if raw:
                 raw[0] = {"<地区选择器>": extra["参保地"], "<卡片标题>": title, **raw[0]}
                 for col, label in (("医保账户余额", "职工医保个人账户余额"), ("缴费基数", "月缴费基数")):
@@ -271,6 +292,11 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
             home = home_balance(md, getattr(prep, "dash_rows", None))
             if home is not None:  # replaces the generic label/value pairing for the two card rows
                 wallet, balance, unread = home
+                retry = getattr(prep, "amount_retry", None) or {}
+                wallet = wallet or retry.get("医保钱包额度", "")
+                balance = balance or retry.get("医保账户余额", "")
+                if (getattr(prep, "dash_rows", None) or {}).get("eye") == "open":
+                    unread = not wallet or not balance
                 conv = [{**r, "医保账户余额": ""} for r in conv] or [{}]
                 extra["医保账户余额"] = balance
                 raw = [{**(raw[0] if raw else {}), "医保钱包额度": wallet, "职工医保个人账户余额": balance}]
