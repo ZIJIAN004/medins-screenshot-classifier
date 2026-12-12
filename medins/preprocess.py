@@ -7,7 +7,7 @@
                         a card list (>= 2 complete cards, or any complete card on a long page) -> every complete
                         card on its own; a card cut by the screenshot edge is not sent, only flagged (card_cut);
                         otherwise (detail / home / ... pages have no 2 complete cards) -> the whole page
-    card             -> the whole page
+    card             -> the whole page, read like a card cut from a whole-screen list (full cleaning, standard API)
     watermark found  -> every part gets its watermark strokes painted white (watermark text otherwise leaks into
                         values or makes MinerU drop whole blocks); watermark_image() renders the watermark alone
   pc:
@@ -190,8 +190,9 @@ def prepare(image: Image.Image) -> Prepared:
     if not prep.parts:
         prep.parts = [Part("page", image)]
     if prep.watermark:
-        # cards cut from a whole-screen list: every light-gray mark erased; everything else: the watermark strokes only
-        clean = remove_watermark_full if prep.whole is not None else remove_watermark
+        # cards cut from a whole-screen list and single-card screenshots: every light-gray mark erased; everything
+        # else: the watermark strokes only
+        clean = remove_watermark_full if (prep.whole is not None or form == "card") else remove_watermark
         for part in prep.parts:
             part.raw, part.image = part.image, clean(part.image)
         if prep.whole is not None:

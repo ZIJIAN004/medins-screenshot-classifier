@@ -171,8 +171,9 @@ class Runner:
                     prep = f.result()
                 except Exception as e:  # worker crashed (e.g. out of memory on a huge image): only this image fails
                     prep = {"error": f"预处理失败：{e!r}"[:200]}
-                # cards cut from a whole-screen page: the Agent API drops the body of about half of them -> standard API
-                to_std = bool(self.std_model and prep.get("whole_png"))
+                # cards cut from a whole-screen page and single-card screenshots: the Agent API drops the body of about
+                # half of them -> standard API
+                to_std = bool(self.std_model and (prep.get("whole_png") or prep.get("form") == "card"))
                 read = self._parse_std if to_std else self._parse
                 prep["std_parts"] = to_std
                 # those cards are cleaned with remove_watermark_full (the stroke-only removal left half a watermark and
@@ -223,12 +224,12 @@ class Runner:
             except Exception as e:
                 failed += 1; errors.append(repr(e)[:200]); mds.append("")
         used_std = bool(prep.get("std_parts"))
-        is_cards = prep["device"] == "phone" and (prep["form"] == "long" or bool(prep.get("whole_png")))
+        is_cards = prep["device"] == "phone" and (prep["form"] in ("long", "card") or bool(prep.get("whole_png")))
         if is_cards:
             mds = [card_title_first(md) for md in mds]
         if self.std_model and is_cards:
             # a card that breaks the field pattern (a field missing, no date) is read again another way, until one
-            # read fits: whole-screen cards (first read: standard API, fully cleaned crop) -> standard API on the raw
+            # read fits: whole-screen / single-card shots (first read: standard API, fully cleaned) -> standard API raw
             # crop -> Agent API; long-screenshot cards (first read: Agent API) -> standard API raw -> standard API cleaned
             if prep.get("std_parts"):
                 tries = [(self._parse_std, 3, "std_raw"), (self._parse, 4, "agent")]
