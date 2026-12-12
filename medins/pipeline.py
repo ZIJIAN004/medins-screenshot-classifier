@@ -124,6 +124,16 @@ def card_from_page(mds: list[str], j: int, page_md: str) -> str:
     return chunks[j][1] if len(chunks) == len(mds) else ""
 
 
+def full_clean_png(png: bytes) -> bytes:
+    """A card crop with every light-gray mark erased (preprocess.remove_watermark_full), as PNG."""
+    from PIL import Image
+    from .preprocess import remove_watermark_full
+    with Image.open(io.BytesIO(png)) as im:
+        out = remove_watermark_full(im.convert("RGB"))
+    buf = io.BytesIO(); out.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def card_score(md: str) -> int:
     """How many of the card fields came out (for picking the best of several reads)."""
     try:
@@ -260,16 +270,19 @@ class Runner:
             # a card that breaks the field pattern (a field missing, no date) is read again another way, until one
             # read fits: whole-screen / single-card shots (first read: standard API, fully cleaned) -> standard API raw
             # crop -> Agent API; long-screenshot cards (first read: Agent API) -> standard API raw -> standard API cleaned
+            # (with a watermark: every light-gray mark erased, as on whole-screen cards; the stroke-only cleaning of the
+            # first read left one long-page card title only on every read)
             if prep.get("std_parts"):
                 tries = [(self._parse_std, 3, "std_raw"), (self._parse, 4, "agent")]
             else:
-                tries = [(self._parse_std, 3, "std_raw"), (self._parse_std, 4, "std_clean")]
+                tries = [(self._parse_std, 3, "std_raw"), (self._parse_std, "full" if prep["watermark"] else 4, "std_clean")]
             best = {j: (card_score(md), md) for j, md in enumerate(mds)}
             redo = [j for j, md in enumerate(mds) if not fields_ok(md, CARD_VIEW, CARD_FIELDS)]
             for read, slot, tag in tries:
                 if not redo:
                     break
-                futs = [self._submit(read, parts[j][slot], f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
+                futs = [self._submit(read, full_clean_png(parts[j][3]) if slot == "full" else parts[j][slot],
+                                     f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
                 still = []
                 for j, f in zip(redo, futs):
                     try:
