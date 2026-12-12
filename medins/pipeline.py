@@ -95,6 +95,35 @@ def card_title_first(md: str) -> str:
     return md
 
 
+def card_chunks(md: str) -> list[tuple[str, str]]:
+    """Whole-page Markdown cut into cards at the area titles -> [(area, card Markdown)]; text before the first title
+    (the page title) is dropped."""
+    out = []
+    for line in md.splitlines():
+        m = CARD_TITLE.match(line)
+        if m:
+            out.append((m.group(1), ["## " + m.group(1)]))
+        elif out:
+            out[-1][1].append(line)
+    return [(t, "\n".join(lines)) for t, lines in out]
+
+
+def card_title(md: str) -> str:
+    return next((m.group(1) for m in map(CARD_TITLE.match, md.splitlines()) if m), "")
+
+
+def card_from_page(mds: list[str], j: int, page_md: str) -> str:
+    """Card j of a whole-screen list, taken from a read of the whole page: the card with the same area title (the k-th
+    one if k cards share it); by position when card j has no title and the page shows as many cards as were cut."""
+    chunks = card_chunks(page_md)
+    title = card_title(mds[j])
+    if title:
+        k = sum(card_title(md) == title for md in mds[:j])
+        same = [c for t, c in chunks if t == title]
+        return same[k] if k < len(same) else ""
+    return chunks[j][1] if len(chunks) == len(mds) else ""
+
+
 def card_score(md: str) -> int:
     """How many of the card fields came out (for picking the best of several reads)."""
     try:
@@ -253,6 +282,17 @@ class Runner:
                     if not fields_ok(md, CARD_VIEW, CARD_FIELDS):
                         still.append(j)
                 redo = still
+            if redo and prep.get("whole_png"):
+                # some cards of a whole-screen list came back without their body from every read of the cut card
+                # (one eval card: vlm / pipeline / Agent, cleaned and raw, all title only) while a read of the
+                # whole page shows them: take those cards from one standard API read of the whole page
+                page_md = self._std_many([(prep["whole_png"], f"{img.file}_page_cards.png")])[0] or ""
+                cur = [best[j][1] for j in range(len(mds))]
+                for j in redo:
+                    md = card_from_page(cur, j, page_md)
+                    if card_score(md) > best[j][0]:
+                        best[j] = (card_score(md), md)
+                        used_std = True
             for j, (_, md) in best.items():
                 if md and not mds[j].strip():
                     failed -= 1

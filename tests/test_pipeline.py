@@ -50,3 +50,14 @@ def test_folder_name_never_votes():
     out, _ = run_person("李别人-某银行-13900000000", {"name": "张示例", "phone": "13800000000", "id_last4": ""}, pages)
     assert out["identity"]["name"] == "张示例" and out["identity"]["phone"] == "13800000000"
     assert "李别人" not in str(out["identity_votes"]) and "13900000000" not in str(out["identity_votes"])
+
+
+def test_card_from_page_matches_title_occurrence():
+    from medins.pipeline import card_from_page
+    page = ("# 参保记录查询\n\n## I示例省甲市乙县\n\n单位名称\n\n甲公司\n\n"
+            "## 示例省甲市乙县\n\n单位名称\n\n乙公司\n\n## 查看详情\n\n## 示例省丙市\n\n单位名称\n\n丙公司")
+    cards = ["## 示例省甲市乙县\n\n单位名称\n\n甲公司", "## 示例省甲市乙县\n\n## 查看详情", "## 示例省丙市"]
+    assert "乙公司" in card_from_page(cards, 1, page) and "甲公司" not in card_from_page(cards, 1, page)
+    assert "丙公司" in card_from_page(cards, 2, page)
+    assert card_from_page(["## 示例省丁市"], 0, page) == ""
+    assert "甲公司" in card_from_page(["查看详情", "x", "y"], 0, page)  # no title: by position, same card count
