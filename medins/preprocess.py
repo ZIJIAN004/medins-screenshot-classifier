@@ -36,10 +36,11 @@ class Part:
     name: str
     image: Image.Image
     cut: bool = False
+    raw: Image.Image | None = None  # the same crop before watermark removal (sent as is to MinerU's standard API)
 
-    def png(self) -> bytes:
+    def png(self, raw: bool = False) -> bytes:
         buf = io.BytesIO()
-        self.image.save(buf, "PNG")
+        (self.raw if raw and self.raw is not None else self.image).save(buf, "PNG")
         return buf.getvalue()
 
 
@@ -104,6 +105,23 @@ def remove_watermark(image: Image.Image) -> Image.Image:
     rim &= (lum >= 215) & ((rgb.max(2) - rgb.min(2)) < 25)  # never touch real text or colored UI
     out = rgb.copy()
     out[rim] = bg[rim]
+    return Image.fromarray(out.astype(np.uint8))
+
+
+def remove_watermark_full(image: Image.Image) -> Image.Image:
+    """Erase every light-gray mark, not only the detected watermark strokes: a gray pixel (channel spread < 25) 3-70
+    levels darker than the brightest pixel in its 11x11 window, away from real text (darker > 70, 5x5 reach), takes
+    that local background color. Also erases light dividers and borders, so it is used only on cards cut from a
+    whole-screen list, where those carry nothing (53 eval cards, standard API vlm: fields 250/265 raw, 223 with
+    remove_watermark, 258 with this)."""
+    rgb = np.asarray(image.convert("RGB")).astype(np.int16)
+    darker = ndimage.maximum_filter(rgb.mean(2), 11) - rgb.mean(2)
+    gray = (rgb.max(2) - rgb.min(2)) < 25
+    protect = ndimage.binary_dilation(darker > 70, np.ones((5, 5)))
+    kill = gray & (darker >= 3) & (darker <= 70) & ~protect
+    bg = np.stack([ndimage.maximum_filter(rgb[..., c], 11) for c in range(3)], -1)
+    out = rgb.copy()
+    out[kill] = bg[kill]
     return Image.fromarray(out.astype(np.uint8))
 
 
@@ -172,8 +190,10 @@ def prepare(image: Image.Image) -> Prepared:
     if not prep.parts:
         prep.parts = [Part("page", image)]
     if prep.watermark:
+        # cards cut from a whole-screen list: every light-gray mark erased; everything else: the watermark strokes only
+        clean = remove_watermark_full if prep.whole is not None else remove_watermark
         for part in prep.parts:
-            part.image = remove_watermark(part.image)
+            part.raw, part.image = part.image, clean(part.image)
         if prep.whole is not None:
             prep.whole = remove_watermark(prep.whole)
     return prep

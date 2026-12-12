@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 from .extract import HEADERS, MAPPING, clean_md, detect_page, extract, is_record_card, region_after_title, vote_watermark
 from .identity import apply_vote, person_vote
-from .mineru import MinerUAgent
+from .mineru import MinerUAgent, MinerUError, MinerUStandard, load_token
 
 WM_SAMPLES = 3
 SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
@@ -66,26 +66,93 @@ def prepare_one(data: bytes) -> dict:
     if prep.title_bar is not None:
         buf = io.BytesIO(); prep.title_bar.save(buf, "PNG"); title_png = buf.getvalue()
     return {"device": prep.device, "form": prep.form, "watermark": prep.watermark, "pc_page": prep.pc_page,
-            "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut) for p in prep.parts], "wm_png": wm_png,
+            "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut, p.png(raw=True)) for p in prep.parts], "wm_png": wm_png,
             "whole_png": whole_png, "dash_rows": prep.dash_rows, "value_dashes": prep.value_dashes,
             "title_png": title_png}
 
 
+CARD_FIELDS = ("参保单位名称", "参保险种", "参保状态", "参保时间")       # every record card shows these
+DETAIL_FIELDS = ("参保地", "参保单位名称", "参保险种", "参保状态", "参保身份", "参保时间")
+DATE = re.compile(r"^\d{4}-\d{2}(-\d{2})?$")
+CARD_VIEW = dict(device="phone", form="card", pc_page="", card_cut={}, dash_rows=None, value_dashes=None)
+
+
+CARD_TITLE = re.compile(r"^[#\s]*[I■|丨]?\s*([一-龥]{2,4}省[一-龥]{2,16}|[一-龥]{2,12}(?:市本级|园区|新区|市|区|县))\s*$")
+
+
+def card_title_first(md: str) -> str:
+    """One card's Markdown with its area title moved to the top. The standard API sometimes prints the title after
+    the fields; the parser starts a new record at a title, so the fields went to the previous card."""
+    lines = md.splitlines()
+    for j, line in enumerate(lines):
+        m = CARD_TITLE.match(line)
+        if m:
+            return "\n".join(["## " + m.group(1), ""] + lines[:j] + lines[j + 1:]) if j else md
+    return md
+
+
+def card_score(md: str) -> int:
+    """How many of the card fields came out (for picking the best of several reads)."""
+    try:
+        rows = [dict(zip(t["headers"], r)) for t in extract(card_title_first(md), SimpleNamespace(**CARD_VIEW))["tables"]
+                for r in t["rows"]]
+    except Exception:
+        return 0
+    return max((sum(bool(r.get(c)) for c in CARD_FIELDS) for r in rows), default=0)
+
+
+def fields_ok(md: str, view: dict, needed) -> bool:
+    """The page / card read as expected: every needed column has a value and 参保时间 is a date."""
+    try:
+        rows = [dict(zip(t["headers"], r)) for t in extract(md, SimpleNamespace(**view))["tables"] for r in t["rows"]]
+    except Exception:
+        return False
+    return bool(rows) and all(all(r.get(c) for c in needed) and DATE.match(r.get("参保时间", "")) for r in rows)
+
+
 class Runner:
-    def __init__(self, prep_workers: int = 6, api_workers: int = 32, keep_markdown: bool = False):
+    """std_model: MinerU standard API model ("vlm" / "pipeline") used for whole-screen list cards and for any card /
+    detail page the Agent API read incompletely; None (or no token) = Agent API only."""
+
+    def __init__(self, prep_workers: int = 6, api_workers: int = 32, keep_markdown: bool = False,
+                 std_model: str | None = "vlm"):
         self.prep_workers, self.api_workers, self.keep_markdown = prep_workers, api_workers, keep_markdown
         self.local = threading.local()
+        self.std_model = std_model
+        if std_model:
+            try:
+                load_token()
+            except MinerUError:
+                self.std_model = None
+        self.pool = None
 
     def _parse(self, data: bytes, name: str) -> str:
         if not hasattr(self.local, "api"):
             self.local.api = MinerUAgent()  # one HTTP session per thread
         return self.local.api.parse(data, name)
 
+    def _parse_std(self, data: bytes, name: str) -> str:
+        if not hasattr(self.local, "std"):
+            self.local.std = MinerUStandard(self.std_model)
+        return self.local.std.parse(data, name)
+
+    def _std_many(self, jobs):
+        """[(png, name)] -> [markdown or None], all submitted at once to the shared API pool."""
+        futs = [self.pool.submit(self._parse_std, png, name) for png, name in jobs]
+        out = []
+        for f in futs:
+            try:
+                out.append(f.result())
+            except Exception:
+                out.append(None)
+        return out
+
     def run(self, persons: list[PersonInput], progress=None) -> dict:
         t0 = time.time()
         jobs = [(pi, k) for pi, p in enumerate(persons) for k in range(len(p.images))]
         preps, parts, wms = {}, {}, {pi: [] for pi in range(len(persons))}
         with cf.ProcessPoolExecutor(self.prep_workers) as prep_pool, cf.ThreadPoolExecutor(self.api_workers) as api:
+            self.pool = api
             futs = {prep_pool.submit(prepare_one, persons[pi].images[k].data): (pi, k) for pi, k in jobs}
             for f in cf.as_completed(futs):
                 pi, k = futs[f]
@@ -93,8 +160,14 @@ class Runner:
                     prep = preps[pi, k] = f.result()
                 except Exception as e:  # worker crashed (e.g. out of memory on a huge image): only this image fails
                     prep = preps[pi, k] = {"error": f"预处理失败：{e!r}"[:200]}
-                parts[pi, k] = [(name, cut, api.submit(self._parse, png, f"{pi}_{k}_{name}.png"))
-                                for name, png, cut in prep.get("parts", [])]
+                # cards cut from a whole-screen page: the Agent API drops the body of about half of them -> standard API
+                to_std = bool(self.std_model and prep.get("whole_png"))
+                read = self._parse_std if to_std else self._parse
+                prep["std_parts"] = to_std
+                # those cards are cleaned with remove_watermark_full (the stroke-only removal left half a watermark and
+                # MinerU dropped the card body)
+                parts[pi, k] = [(name, cut, api.submit(read, png, f"{pi}_{k}_{name}.png"), raw, png)
+                                for name, png, cut, raw in prep.get("parts", [])]
                 if prep.get("wm_png") and len(wms[pi]) < WM_SAMPLES:
                     wms[pi].append(api.submit(self._parse, prep["wm_png"], f"{pi}_{k}_wm.png"))
             prep_s = time.time() - t0
@@ -127,11 +200,46 @@ class Runner:
                          identity=dict(EMPTY_ID), tables=[], raw=[])
             return entry
         mds, failed, errors = [], 0, []
-        for _, _, fut in parts:
+        for _, _, fut, _, _ in parts:
             try:
                 md = fut.result(); failed += not md.strip(); mds.append(md)
             except Exception as e:
-                failed += 1; errors.append(repr(e)[:200])
+                failed += 1; errors.append(repr(e)[:200]); mds.append("")
+        used_std = bool(prep.get("std_parts"))
+        is_cards = prep["device"] == "phone" and (prep["form"] == "long" or bool(prep.get("whole_png")))
+        if is_cards:
+            mds = [card_title_first(md) for md in mds]
+        if self.std_model and is_cards:
+            # a card that breaks the field pattern (a field missing, no date) is read again another way, until one
+            # read fits: whole-screen cards (first read: standard API, fully cleaned crop) -> standard API on the raw
+            # crop -> Agent API; long-screenshot cards (first read: Agent API) -> standard API raw -> standard API cleaned
+            if prep.get("std_parts"):
+                tries = [(self._parse_std, 3, "std_raw"), (self._parse, 4, "agent")]
+            else:
+                tries = [(self._parse_std, 3, "std_raw"), (self._parse_std, 4, "std_clean")]
+            best = {j: (card_score(md), md) for j, md in enumerate(mds)}
+            redo = [j for j, md in enumerate(mds) if not fields_ok(md, CARD_VIEW, CARD_FIELDS)]
+            for read, slot, tag in tries:
+                if not redo:
+                    break
+                futs = [self.pool.submit(read, parts[j][slot], f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
+                still = []
+                for j, f in zip(redo, futs):
+                    try:
+                        md = card_title_first(f.result())
+                    except Exception:
+                        still.append(j); continue
+                    if card_score(md) > best[j][0]:
+                        best[j] = (card_score(md), md)
+                        used_std = used_std or read == self._parse_std
+                    if not fields_ok(md, CARD_VIEW, CARD_FIELDS):
+                        still.append(j)
+                redo = still
+            for j, (_, md) in best.items():
+                if md and not mds[j].strip():
+                    failed -= 1
+                mds[j] = md
+        mds = [m for m in mds if m] if failed < len(parts) else mds
         n_parts, as_cards = len(parts), False
         if prep.get("whole_png"):  # a short page sent as separate cards
             seen = detect_page("\n\n".join(mds), SimpleNamespace(**prep)) if failed < n_parts else "failed"
@@ -147,6 +255,16 @@ class Runner:
                 mds, failed, errors = [], 1, [repr(e)[:200]]
             n_parts, prep = 1, {**prep, "card_cut": {}}
             source["parts"] = 1
+            used_std = False
+        if (self.std_model and prep["device"] == "phone" and prep["form"] == "short" and not prep.get("whole_png")
+                and len(parts) == 1 and failed < n_parts):
+            # a detail page read without one of its fixed fields -> the whole page once more through the standard API
+            view = {k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes")}
+            joined = "\n\n".join(mds)
+            if detect_page(joined, SimpleNamespace(**view)) == "app_record_detail" and not fields_ok(joined, view, DETAIL_FIELDS):
+                md = self._std_many([(parts[0][3], f"{img.file}_page_std.png")])[0]
+                if md and fields_ok(md, view, DETAIL_FIELDS):
+                    mds, used_std = [md], True
         if prep.get("title_png") and failed < n_parts:
             # 参保查询 / 查询失败 page whose area picker (white on the blue title bar) the whole page lost: OCR the bar
             joined = "\n\n".join(mds)
@@ -178,7 +296,9 @@ class Runner:
         process = "ok" if not failed else "partial"
         if not info["page_type"] and process == "ok":
             process = "unclassified"
-        flags = set(st["flags"]) | ({"section_cut"} if any(cut for _, cut, _ in parts) else set())
+        flags = set(st["flags"]) | ({"section_cut"} if any(cut for _, cut, _, _, _ in parts) else set())
+        if used_std:
+            flags.add("std_api")  # some of this page was read by MinerU's standard API
         entry.update(source=source,
                      status={"page": st["page"], "message": st["message"], "detail": st["detail"], "process": process,
                              "flags": sorted(flags)},
@@ -304,10 +424,11 @@ def main() -> int:
     ap.add_argument("--manifest", type=Path)
     ap.add_argument("--prep-workers", type=int, default=6)
     ap.add_argument("--api-workers", type=int, default=32)
+    ap.add_argument("--std-model", default="vlm", help="MinerU standard API model for list cards and incomplete reads (vlm / pipeline / none); needs MINERU_TOKEN or ~/.mineru_token")
     ap.add_argument("--keep-markdown", action="store_true")
     a = ap.parse_args()
     persons = load_manifest(a.source, a.manifest) if a.manifest else load_folder(a.source)
-    res = Runner(a.prep_workers, a.api_workers, a.keep_markdown).run(
+    res = Runner(a.prep_workers, a.api_workers, a.keep_markdown, None if a.std_model == "none" else a.std_model).run(
         persons, progress=lambda d, n: print(f"\r{d}/{n}", end="", flush=True))
     a.out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print("\n" + json.dumps(res["timing"], ensure_ascii=False), "->", a.out)
