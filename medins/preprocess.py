@@ -9,7 +9,8 @@
                         otherwise (detail / home / ... pages have no 2 complete cards) -> the whole page
     card             -> the whole page, read like a card cut from a whole-screen list (full cleaning, standard API)
     watermark found  -> every part gets its watermark strokes painted white (watermark text otherwise leaks into
-                        values or makes MinerU drop whole blocks); watermark_image() renders the watermark alone
+                        values or makes MinerU drop whole blocks); cards of a card list and card pages get every
+                        light-gray mark erased instead; watermark_image() renders the watermark alone
   pc:
     info page        -> one part per section (title + table); "_cut" when the table runs off the bottom
     home page        -> the "获取信息失败" toast and the "点击重新获取" button
@@ -95,6 +96,31 @@ def watermark_strokes(image: Image.Image, rgb: np.ndarray) -> tuple[np.ndarray, 
     return watermark_mask(image) | tinted, bg
 
 
+def without_title_bar(png: bytes) -> bytes:
+    with Image.open(io.BytesIO(png)) as source:
+        image = source.convert("RGB")
+    width = image.width
+    corner = image.crop((0, 0, int(width * .15), int(width * .22)))
+    red, green, blue = np.asarray(corner, dtype=np.int16).transpose(2, 0, 1)
+    mask = (blue - red > 55) & (blue - green > 22) & (blue > 120)
+    labels, _ = ndimage.label(mask)
+    boxes = []
+    for vertical, horizontal in ndimage.find_objects(labels):
+        wide = horizontal.stop - horizontal.start
+        tall = vertical.stop - vertical.start
+        if (.015 * width < tall < .09 * width and 1.8 * wide < tall < 12 * wide
+                and mask[vertical, horizontal].mean() > .65):
+            boxes.append((horizontal.start, vertical.start, horizontal.stop, vertical.stop))
+    if len(boxes) != 1:
+        return png
+    left, top, right, bottom = boxes[0]
+    pad = max(2, round(width * .002))
+    image.paste("white", (left - pad, top - pad, right + pad, bottom + pad))
+    output = io.BytesIO()
+    image.save(output, "PNG")
+    return output.getvalue()
+
+
 def remove_watermark(image: Image.Image) -> Image.Image:
     """Paint the watermark strokes (and a 1 px rim of their anti-aliasing) with the local background color: white on
     the page, the box's gray inside a gray box (painting white there drew white outlines around the strokes)."""
@@ -165,6 +191,7 @@ def prepare(image: Image.Image) -> Prepared:
             prep.parts.append(Part("page", image))
         return prep
     prep = Prepared("phone", form, watermark=has_watermark(image))
+    card_list = False
     if form in ("short", "long"):
         rgb = np.asarray(image).astype(np.int16)
         cards, bands = find_cards(rgb)
@@ -176,6 +203,7 @@ def prepare(image: Image.Image) -> Prepared:
             # screenshot edge is not sent, only flagged (the next screenshot shows it whole)
             prep.parts = [Part(f"card{k}", image.crop((0, top, image.width, bottom))) for k, (top, bottom) in enumerate(complete, 1)]
             sent, pieces = (lambda piece: False), len(complete)
+            card_list = True
             if form == "short":  # if the cards turn out not to be a record list, the pipeline OCRs the whole page
                 prep.whole = image
         else:  # detail / home / other pages: the whole page, every piece included
@@ -190,9 +218,10 @@ def prepare(image: Image.Image) -> Prepared:
     if not prep.parts:
         prep.parts = [Part("page", image)]
     if prep.watermark:
-        # cards cut from a whole-screen list and single-card screenshots: every light-gray mark erased; everything
-        # else: the watermark strokes only
-        clean = remove_watermark_full if (prep.whole is not None or form == "card") else remove_watermark
+        # cards cut from a card list (whole screen or long screenshot) and single-card screenshots: every light-gray
+        # mark erased (stroke-only cleaning left watermark debris on a long-page card, read as an extra character);
+        # everything else: the watermark strokes only
+        clean = remove_watermark_full if (card_list or form == "card") else remove_watermark
         for part in prep.parts:
             part.raw, part.image = part.image, clean(part.image)
         if prep.whole is not None:

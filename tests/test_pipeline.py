@@ -1,6 +1,71 @@
 """Per-person identity voting in the pipeline (fictional data, no MinerU calls)."""
+import io
+from concurrent.futures import Future
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
 from medins.extract import HEADERS
-from medins.pipeline import EMPTY_ID, PersonInput, Runner
+from medins.pipeline import EMPTY_ID, PersonInput, Runner, card_title
+from medins.preprocess import without_title_bar
+
+
+def card_png(bars):
+    image = Image.new("RGB", (1000, 650), "white")
+    for left in bars:
+        image.paste("#1565c0", (left, 70, left + 8, 104))
+    image.paste("black", (75, 85, 110, 90))
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def test_title_bar_removal_is_local_and_unambiguous():
+    image = Image.open(io.BytesIO(without_title_bar(card_png([40, 600]))))
+    assert image.getpixel((42, 80)) == (255, 255, 255)
+    assert image.getpixel((602, 80)) == (21, 101, 192)
+    assert image.getpixel((80, 86)) == (0, 0, 0)
+    for bars in ([], [35, 55]):
+        original = card_png(bars)
+        assert without_title_bar(original) == original
+
+
+@pytest.mark.parametrize("form", ["card", "long", "short"])
+@pytest.mark.parametrize("prefix,retry,expected", [
+    ("■", None, ""), ("—", None, ""), ("", None, ""),
+    ("一", "陕西省渭南市富平县", ""), ("一", "一陕西省渭南市富平县", "一"),
+    ("一", "无标题", "一"), ("一", None, "一"), (None, "陕西省渭南市富平县", ""),
+])
+def test_card_title_retry(form, prefix, retry, expected):
+    title = "陕西省渭南市富平县"
+    body = "单位名称：示例学校\n\n参保险种：城乡居民基本医疗保险\n\n参保状态：暂停参保\n\n本次参保日期：2009-12-01"
+    first = Future()
+    first.set_result(("## " + prefix + title + "\n\n" if prefix is not None else "") + body)
+    png = card_png([40])
+    runner = Runner(std_model=None)
+    runner.std_model = "vlm"
+    calls = []
+
+    def standard(jobs):
+        calls.extend(jobs)
+        return [retry + "\n\n单位名称：错误单位" if retry else None]
+
+    runner._std_many = standard
+    prep = dict(device="phone", form=form, watermark=False, whole_png=png if form == "short" else b"",
+                std_parts=form != "long", card_cut={})
+    entry, state = runner._read(1, SimpleNamespace(file="test"), prep, [("card1", False, first, png, png)])
+    assert len(calls) == int(prefix in (None, "一"))
+    if calls:
+        assert calls[0][0] == without_title_bar(png)
+    assert card_title(state["mds"][0]) == expected + title
+    result = runner._finish(entry, state, dict(EMPTY_ID))
+    table, = result["tables"]
+    values, = table["rows"]
+    row = dict(zip(table["headers"], values))
+    assert row["参保地"] == expected + title
+    assert row["参保单位名称"] == "示例学校"
+    assert body in state["mds"][0]
 
 
 def page(name="", id_masked="", id_shown="", process="ok"):

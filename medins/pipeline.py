@@ -29,6 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .extract import HEADERS, MAPPING, clean_md, detect_page, extract, is_record_card, region_after_title, vote_watermark
+from ._md_rules import REGION, TITLE_PREFIX
 from .identity import apply_vote, person_vote
 from .mineru import MinerUAgent, MinerUError, MinerUStandard, load_token
 
@@ -81,7 +82,15 @@ DATE = re.compile(r"^\d{4}-\d{2}(-\d{2})?$")
 CARD_VIEW = dict(device="phone", form="card", pc_page="", card_cut={}, dash_rows=None, value_dashes=None)
 
 
-CARD_TITLE = re.compile(r"^[#\s]*[I■|丨]?\s*([一-龥]{2,4}省[一-龥]{2,16}|[一-龥]{2,12}(?:市本级|园区|新区|市|区|县))\s*$")
+CARD_TITLE = re.compile(r"^[#\s]*" + TITLE_PREFIX + r"([一-龥]{2,4}省[一-龥]{2,16}|[一-龥]{2,12}(?:市本级|园区|新区|市|区|县))\s*$")
+
+
+def region_line(md: str) -> tuple[int, str]:
+    for index, line in enumerate(md.splitlines()):
+        match = REGION.fullmatch(re.sub(r"\s", "", clean_md(line)).lstrip("#"))
+        if match:
+            return index, match.group(1)
+    return -1, ""
 
 
 def card_title_first(md: str) -> str:
@@ -122,16 +131,6 @@ def card_from_page(mds: list[str], j: int, page_md: str) -> str:
         same = [c for t, c in chunks if t == title]
         return same[k] if k < len(same) else ""
     return chunks[j][1] if len(chunks) == len(mds) else ""
-
-
-def full_clean_png(png: bytes) -> bytes:
-    """A card crop with every light-gray mark erased (preprocess.remove_watermark_full), as PNG."""
-    from PIL import Image
-    from .preprocess import remove_watermark_full
-    with Image.open(io.BytesIO(png)) as im:
-        out = remove_watermark_full(im.convert("RGB"))
-    buf = io.BytesIO(); out.save(buf, "PNG")
-    return buf.getvalue()
 
 
 def card_score(md: str) -> int:
@@ -194,6 +193,30 @@ class Runner:
             except Exception:
                 out.append(None)
         return out
+
+    def _retry_titles(self, mds, parts, filename):
+        from .preprocess import without_title_bar
+
+        pending = []
+        for index, md in enumerate(mds):
+            line, title = region_line(md)
+            if (not title or title.startswith("一")) and is_record_card(md):
+                pending.append((index, line))
+        if not pending:
+            return False
+        jobs = [(without_title_bar(parts[index][4]), f"{filename}_{parts[index][0]}_title.png")
+                for index, _ in pending]
+        updated = False
+        for (index, line), result in zip(pending, self._std_many(jobs)):
+            _, title = region_line(result or "")
+            if not title:
+                continue
+            lines = mds[index].splitlines()
+            if line >= 0:
+                lines.pop(line)
+            mds[index] = "\n".join(["## " + title, "", *lines])
+            updated = True
+        return updated
 
     def run(self, persons: list[PersonInput], progress=None) -> dict:
         t0 = time.time()
@@ -269,19 +292,18 @@ class Runner:
         if self.std_model and is_cards:
             # a card that breaks the field pattern (a field missing, no date) is read again another way, until one
             # read fits: whole-screen / single-card shots (first read: standard API, fully cleaned) -> standard API raw
-            # crop -> Agent API; long-screenshot cards (first read: Agent API) -> standard API raw -> standard API cleaned
-            # (with a watermark: every light-gray mark erased, as on whole-screen cards; the stroke-only cleaning of the
-            # first read left one long-page card title only on every read)
+            # crop -> Agent API; long-screenshot cards (first read: Agent API, fully cleaned) -> standard API raw ->
+            # standard API cleaned
             if prep.get("std_parts"):
                 tries = [(self._parse_std, 3, "std_raw"), (self._parse, 4, "agent")]
             else:
-                tries = [(self._parse_std, 3, "std_raw"), (self._parse_std, "full" if prep["watermark"] else 4, "std_clean")]
+                tries = [(self._parse_std, 3, "std_raw"), (self._parse_std, 4, "std_clean")]
             best = {j: (card_score(md), md) for j, md in enumerate(mds)}
             redo = [j for j, md in enumerate(mds) if not fields_ok(md, CARD_VIEW, CARD_FIELDS)]
             for read, slot, tag in tries:
                 if not redo:
                     break
-                futs = [self._submit(read, full_clean_png(parts[j][3]) if slot == "full" else parts[j][slot],
+                futs = [self._submit(read, parts[j][slot],
                                      f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
                 still = []
                 for j, f in zip(redo, futs):
@@ -310,6 +332,7 @@ class Runner:
                 if md and not mds[j].strip():
                     failed -= 1
                 mds[j] = md
+            used_std = self._retry_titles(mds, parts, img.file) or used_std
         mds = [m for m in mds if m] if failed < len(parts) else mds
         n_parts, as_cards = len(parts), False
         if prep.get("whole_png"):  # a short page sent as separate cards
