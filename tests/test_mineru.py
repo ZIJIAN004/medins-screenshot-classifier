@@ -30,7 +30,8 @@ class FakeSession:
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
     monkeypatch.setattr(mineru.time, "sleep", lambda s: None)
-    mineru._Cooldown.until = 0.0
+    mineru.MinerUAgent.cooldown.until = 0.0
+    mineru.MinerUStandard.cooldown.until = 0.0
 
 
 def agent(script):
@@ -60,3 +61,8 @@ def test_gives_up_with_what_mineru_said():
     a.retries = 0
     with pytest.raises(mineru.MinerUError, match="not JSON"):
         a.parse(b"png", "a.png")
+
+
+def test_each_api_has_its_own_cooldown():
+    mineru.MinerUAgent.cooldown.push(60)
+    assert mineru.MinerUStandard.cooldown.until == 0.0

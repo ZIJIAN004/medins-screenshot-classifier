@@ -6,6 +6,10 @@
 Scheduling: preprocessing (classify / cut cards / PC sections / watermark cleanup) runs in a process pool; every part
 is handed to the MinerU thread pool the moment its image is prepared, so OCR of all images and persons overlaps with
 preprocessing. Watermarked images (up to WM_SAMPLES per person) also send their watermark rendered alone.
+The Agent API and the standard API have separate thread pools (a standard read polls for a minute; it must not hold
+a thread fast Agent reads wait for). Each image then waits for its reads and runs its follow-up reads (card re-reads,
+whole-page fallback, title bar) on its own thread, all images at once; only the extraction, which needs the person's
+voted watermark identity, waits for the person.
 When a person's last result is back: extract every page (medins.extract), then vote one identity per person
 (medins.identity) and write it back to every page. Folder layout: one top-level folder (or zip) per person named
 "姓名-单位-手机号" / "姓名手机号" / "姓名"; images directly in the root form the person "default".
@@ -115,8 +119,9 @@ class Runner:
     detail page the Agent API read incompletely; None (or no token) = Agent API only."""
 
     def __init__(self, prep_workers: int = 6, api_workers: int = 32, keep_markdown: bool = False,
-                 std_model: str | None = "vlm"):
+                 std_model: str | None = "vlm", std_workers: int = 32):
         self.prep_workers, self.api_workers, self.keep_markdown = prep_workers, api_workers, keep_markdown
+        self.std_workers = std_workers
         self.local = threading.local()
         self.std_model = std_model
         if std_model:
@@ -124,7 +129,8 @@ class Runner:
                 load_token()
             except MinerUError:
                 self.std_model = None
-        self.pool = None
+        self.pool = self.std_pool = None  # Agent API threads / standard API threads (a slow standard read polling
+        # for a minute must not hold a thread the fast Agent API reads are queued for)
 
     def _parse(self, data: bytes, name: str) -> str:
         if not hasattr(self.local, "api"):
@@ -136,9 +142,12 @@ class Runner:
             self.local.std = MinerUStandard(self.std_model)
         return self.local.std.parse(data, name)
 
+    def _submit(self, read, png, name):
+        return (self.std_pool if read == self._parse_std else self.pool).submit(read, png, name)
+
     def _std_many(self, jobs):
-        """[(png, name)] -> [markdown or None], all submitted at once to the shared API pool."""
-        futs = [self.pool.submit(self._parse_std, png, name) for png, name in jobs]
+        """[(png, name)] -> [markdown or None], all submitted at once to the standard API pool."""
+        futs = [self._submit(self._parse_std, png, name) for png, name in jobs]
         out = []
         for f in futs:
             try:
@@ -150,26 +159,30 @@ class Runner:
     def run(self, persons: list[PersonInput], progress=None) -> dict:
         t0 = time.time()
         jobs = [(pi, k) for pi, p in enumerate(persons) for k in range(len(p.images))]
-        preps, parts, wms = {}, {}, {pi: [] for pi in range(len(persons))}
-        with cf.ProcessPoolExecutor(self.prep_workers) as prep_pool, cf.ThreadPoolExecutor(self.api_workers) as api:
-            self.pool = api
+        reads, wms = {}, {pi: [] for pi in range(len(persons))}
+        with cf.ProcessPoolExecutor(self.prep_workers) as prep_pool, cf.ThreadPoolExecutor(self.api_workers) as api, \
+                cf.ThreadPoolExecutor(self.std_workers) as std, \
+                cf.ThreadPoolExecutor(self.api_workers + self.std_workers) as pages:
+            self.pool, self.std_pool = api, std
             futs = {prep_pool.submit(prepare_one, persons[pi].images[k].data): (pi, k) for pi, k in jobs}
             for f in cf.as_completed(futs):
                 pi, k = futs[f]
                 try:
-                    prep = preps[pi, k] = f.result()
+                    prep = f.result()
                 except Exception as e:  # worker crashed (e.g. out of memory on a huge image): only this image fails
-                    prep = preps[pi, k] = {"error": f"预处理失败：{e!r}"[:200]}
+                    prep = {"error": f"预处理失败：{e!r}"[:200]}
                 # cards cut from a whole-screen page: the Agent API drops the body of about half of them -> standard API
                 to_std = bool(self.std_model and prep.get("whole_png"))
                 read = self._parse_std if to_std else self._parse
                 prep["std_parts"] = to_std
                 # those cards are cleaned with remove_watermark_full (the stroke-only removal left half a watermark and
                 # MinerU dropped the card body)
-                parts[pi, k] = [(name, cut, api.submit(read, png, f"{pi}_{k}_{name}.png"), raw, png)
-                                for name, png, cut, raw in prep.get("parts", [])]
+                parts = [(name, cut, self._submit(read, png, f"{pi}_{k}_{name}.png"), raw, png)
+                         for name, png, cut, raw in prep.get("parts", [])]
                 if prep.get("wm_png") and len(wms[pi]) < WM_SAMPLES:
                     wms[pi].append(api.submit(self._parse, prep["wm_png"], f"{pi}_{k}_wm.png"))
+                # every image waits for its reads and runs its follow-up reads on its own thread, all images at once
+                reads[pi, k] = pages.submit(self._read, k + 1, persons[pi].images[k], prep, parts)
             prep_s = time.time() - t0
             out, done = [], 0
             for pi, person in enumerate(persons):  # person by person, in submission order
@@ -177,7 +190,8 @@ class Runner:
                 wm = vote_watermark(wm_mds) if wm_mds else dict(EMPTY_ID)
                 per_image = []
                 for k, img in enumerate(person.images):
-                    per_image.append(self._one(k + 1, img, preps[pi, k], parts[pi, k], wm))
+                    entry, state = reads[pi, k].result()
+                    per_image.append(self._finish(entry, state, wm) if state else entry)
                     done += 1
                     if progress:
                         progress(done, len(jobs))
@@ -186,19 +200,22 @@ class Runner:
                   "img_per_min": round(len(jobs) / max(time.time() - t0, 1e-9) * 60, 1)}
         return {"persons": out, "summary": summarize([e for p in out for e in p["per_image"]]), "timing": timing}
 
-    def _one(self, index, img, prep, parts, wm) -> dict:
+    def _read(self, index, img, prep, parts):
+        """All MinerU reads of one image (first reads, then follow-up reads) -> (entry, state). state is None when the
+        entry is already final (unreadable, skipped, nothing came back); otherwise _finish extracts it once the
+        person's watermark identity is known."""
         entry = {"image_index": index, "image": img.file}
         if "error" in prep:
             entry.update(source={"device": "", "form": "", "page_type": "", "watermark": False, "parts": 0},
                          status={"page": "", "message": "", "detail": prep["error"], "process": "unreadable", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
-            return entry
+            return entry, None
         source = {"device": prep["device"], "form": prep["form"], "page_type": "", "watermark": prep["watermark"],
                   "parts": len(parts)}
         if prep["form"] == "skip":
             entry.update(source=source, status={"page": "", "message": "", "detail": "", "process": "skipped", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
-            return entry
+            return entry, None
         mds, failed, errors = [], 0, []
         for _, _, fut, _, _ in parts:
             try:
@@ -222,7 +239,7 @@ class Runner:
             for read, slot, tag in tries:
                 if not redo:
                     break
-                futs = [self.pool.submit(read, parts[j][slot], f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
+                futs = [self._submit(read, parts[j][slot], f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
                 still = []
                 for j, f in zip(redo, futs):
                     try:
@@ -280,7 +297,14 @@ class Runner:
             entry.update(source=source, status={"page": "", "message": "", "detail": "; ".join(errors[:2]),
                                                 "process": "ocr_failed", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
-            return entry
+            return entry, None
+        return entry, {"mds": mds, "prep": prep, "parts": parts, "source": source, "as_cards": as_cards,
+                       "failed": failed, "used_std": used_std}
+
+    def _finish(self, entry, state, wm) -> dict:
+        """Extract one read image (medins.extract) with the person's watermark identity."""
+        mds, prep, parts, source = state["mds"], state["prep"], state["parts"], state["source"]
+        as_cards, failed, used_std = state["as_cards"], state["failed"], state["used_std"]
         try:
             view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes")})
             if as_cards:
@@ -424,11 +448,13 @@ def main() -> int:
     ap.add_argument("--manifest", type=Path)
     ap.add_argument("--prep-workers", type=int, default=6)
     ap.add_argument("--api-workers", type=int, default=32)
+    ap.add_argument("--std-workers", type=int, default=32, help="threads for the MinerU standard API")
     ap.add_argument("--std-model", default="vlm", help="MinerU standard API model for list cards and incomplete reads (vlm / pipeline / none); needs MINERU_TOKEN or ~/.mineru_token")
     ap.add_argument("--keep-markdown", action="store_true")
     a = ap.parse_args()
     persons = load_manifest(a.source, a.manifest) if a.manifest else load_folder(a.source)
-    res = Runner(a.prep_workers, a.api_workers, a.keep_markdown, None if a.std_model == "none" else a.std_model).run(
+    res = Runner(a.prep_workers, a.api_workers, a.keep_markdown, None if a.std_model == "none" else a.std_model,
+                 a.std_workers).run(
         persons, progress=lambda d, n: print(f"\r{d}/{n}", end="", flush=True))
     a.out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print("\n" + json.dumps(res["timing"], ensure_ascii=False), "->", a.out)

@@ -8,8 +8,9 @@ state) until done -> download the Markdown.
 
 Rate limiting: under high concurrency the API answers some requests with HTTP 429 / 5xx or a body that is not JSON
 (an error page). That is a "slow down", not a failure of the file:
-  - every thread shares one cooldown: when any request is throttled, all threads wait it out before their next
-    request (instead of 32 threads retrying into the limit at once);
+  - all threads of one API share one cooldown: when any request is throttled, all threads of that API wait it out
+    before their next request (instead of 32 threads retrying into the limit at once); the Agent API and the
+    standard API are separate services and keep separate cooldowns;
   - each throttled request is retried on its own (a failed poll re-polls the same task, it does not re-upload);
   - backoff grows 2, 4, 8 ... up to 60 s with jitter, for at most THROTTLE_RETRIES tries per request;
   - errors keep the HTTP status and the start of the body, so a failure says what MinerU answered.
@@ -36,23 +37,26 @@ class Throttled(MinerUError):
 
 
 class _Cooldown:
-    """Process-wide pause shared by all threads."""
-    lock = threading.Lock()
-    until = 0.0
+    """A pause shared by all threads that call one API (the Agent API and the standard API each have their own:
+    a 429 from one must not stall the other)."""
 
-    @classmethod
-    def wait(cls):
-        delay = cls.until - time.time()
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.until = 0.0
+
+    def wait(self):
+        delay = self.until - time.time()
         if delay > 0:
             time.sleep(delay + random.random())
 
-    @classmethod
-    def push(cls, seconds: float):
-        with cls.lock:
-            cls.until = max(cls.until, time.time() + seconds)
+    def push(self, seconds: float):
+        with self.lock:
+            self.until = max(self.until, time.time() + seconds)
 
 
 class MinerUAgent:
+    cooldown = _Cooldown()  # shared by every Agent API thread
+
     def __init__(self, base: str = BASE, retries: int = 3, task_timeout: float = 300, poll: float = 1.5):
         """retries: whole-file retries (task failed / timed out / network); throttling is retried separately."""
         self.base, self.retries, self.task_timeout, self.poll = base, retries, task_timeout, poll
@@ -72,7 +76,7 @@ class MinerUAgent:
     def _request(self, method: str, url: str, want_json: bool = True, session=None, **kw):
         """One HTTP request, retried while MinerU throttles it."""
         for attempt in range(THROTTLE_RETRIES):
-            _Cooldown.wait()
+            self.cooldown.wait()
             try:
                 r = (session or self.session).request(method, url, **kw)
                 if r.status_code == 429 or r.status_code >= 500:
@@ -86,7 +90,7 @@ class MinerUAgent:
                     raise Throttled(f"HTTP {r.status_code}, not JSON: {r.text[:80]!r}")
             except (Throttled, requests.ConnectionError, requests.Timeout) as e:
                 backoff = min(MAX_BACKOFF, 2 ** (attempt + 1)) * (0.5 + random.random() / 2)
-                _Cooldown.push(backoff)
+                self.cooldown.push(backoff)
                 last = e
         raise Throttled(f"{method} gave up after {THROTTLE_RETRIES} tries: {last}")
 
@@ -131,6 +135,7 @@ class MinerUStandard(MinerUAgent):
     model: "pipeline" (MinerU default) or "vlm". Flow per file: POST /file-urls/batch (one file) -> PUT the bytes to the
     signed URL -> poll GET /extract-results/batch/{id} -> download the result zip and read its .md.
     """
+    cooldown = _Cooldown()  # its own: standard API throttling does not pause the Agent API
 
     def __init__(self, model: str = "pipeline", token: str | None = None, retries: int = 3, task_timeout: float = 600,
                  poll: float = 3.0):
