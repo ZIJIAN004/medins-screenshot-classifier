@@ -668,7 +668,7 @@ class Runner:
         return entry
 
     def _person(self, person, wm, wm_mds, per_image) -> dict:
-        """One identity per person (medins.identity), written back to every page: identity, flags, name / ID cells."""
+        """One voted identity per person; each page keeps its own raw identity while tables & flags reflect voting."""
         pages = [e for e in per_image if "_id_shown" in e]  # pages that went through extract
         views, ballots = [], []
         for e in pages:
@@ -699,7 +699,7 @@ class Runner:
             it = iter(v["personal_info"])
             for t in e["tables"]:
                 t["rows"] = [[row[h] for h in t["headers"]] for row in (next(it) for _ in t["rows"])]
-            e["identity"], e["status"]["flags"] = dict(voted), v["flags"]
+            e["status"]["flags"] = v["flags"]
             annotate_review(e)
         for e in per_image:
             if "needs_review" not in e["status"]:

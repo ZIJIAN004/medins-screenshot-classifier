@@ -80,9 +80,14 @@ def detect_page(md: str, prep) -> str:
             return "pc_home"
         if re.search(r"个人(基本|帐户|账户|参保)信息", t):
             return "pc_insured_info"
+    is_qfail = "查询失败" in t and (
+        "查询失败原因" in t or not any(k in t for k in ("参保记录详情", "医保钱包", "国家医保服务平台", "查看详情"))
+    )
     if prep.form in ("long", "card"):
+        if is_qfail and not is_record_card(md):
+            return "app_query_failed"
         return "app_record_list"
-    if "查询失败" in t and ("查询失败原因" in t or not any(k in t for k in ("参保记录详情", "医保钱包", "国家医保服务平台", "查看详情"))):
+    if is_qfail:
         return "app_query_failed"
     # home first: its menu also lists "参保记录查询"
     if "医保钱包" in t or "国家医保服务平台" in t:

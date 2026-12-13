@@ -27,6 +27,8 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from medins.identity import fill_masked
+
 KEYS = ("name", "phone", "id_last4")
 FAILED = {"query_failed", "fetch_failed"}
 
@@ -160,13 +162,25 @@ def score(gt_dir: Path, result: Path) -> tuple[dict, list]:
         if "identity_conflict" in g_flags and "identity_conflict" not in p_flags:
             exact = False
             errors.append({"image": img, "item": "identity_conflict", "gt": True, "pred": False})
+        if "identity_conflict" in p_flags and "identity_conflict" not in g_flags:
+            exact = False
+            errors.append({"image": img, "item": "identity_conflict", "gt": False, "pred": True})
         for k in KEYS:
             gv = norm(g_ident.get(k, ""))
-            if gv:
-                pv = norm(p_ident.get(k, ""))
-                if pv != gv and "identity_conflict" not in p_flags:
+            pv = norm(p_ident.get(k, ""))
+            if not gv:
+                continue
+            if not pv:
+                if pt in ("app_home", "app_medical_code", "pc_insured_info") and k in ("name", "id_last4"):
                     exact = False
                     errors.append({"image": img, "item": f"identity.{k}", "gt": gv, "pred": pv})
+                continue
+            if pv != gv:
+                if (k == "name" and "*" in pv.replace("＊", "*") and "*" not in gv.replace("＊", "*")
+                        and fill_masked(pv, gv) is not None):
+                    continue
+                exact = False
+                errors.append({"image": img, "item": f"identity.{k}", "gt": gv, "pred": pv})
         page["exact"] += exact; T["exact"] += exact
 
     review_anomalies = Counter()

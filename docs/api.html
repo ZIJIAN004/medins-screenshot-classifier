@@ -719,7 +719,7 @@ for img in body["result"]["per_image"]:
             <tr>
               <td><code>result.identity</code></td>
               <td>object</td>
-              <td>同批次多图投票融合出的身份（<code>name</code> / <code>phone</code> / <code>id_last4</code>），缺失为空字符串。</td>
+              <td>同批次多图投票融合出的身份（<code>name</code> / <code>phone</code> / <code>id_last4</code>），缺失为空字符串。姓名、证件尾号分别投票，缺少明文时可用打码值。首页、医保码仅在对应字段没有主投票结果时兜底；手机号只取水印。</td>
             </tr>
             <tr>
               <td><code>result.identity_votes</code> / <code>watermark_identity</code></td>
@@ -729,7 +729,7 @@ for img in body["result"]["per_image"]:
             <tr>
               <td><code>result.per_image[]</code></td>
               <td>array</td>
-              <td>每张上传原图对应一个对象，<code>image_index</code> 从 1 开始，与上传顺序严格一致；<code>image</code> 为服务端生成的序号文件名。</td>
+              <td>每张上传原图对应一个对象，<code>image_index</code> 从 1 开始，与上传顺序严格一致；<code>image</code> 为服务端生成的序号文件名。其中 <code>per_image[].identity</code> 保留该张截图自身正文识别出的原始身份（不被整批投票覆盖；未读到的字段留空，手机号始终为空），整批统一身份请读 <code>result.identity</code>。</td>
             </tr>
             <tr>
               <td><code>per_image[].source</code></td>
@@ -836,7 +836,7 @@ for img in body["result"]["per_image"]:
             </tr>
             <tr>
               <td><code>app_medical_code</code></td>
-              <td>医保码（参保地 + 身份投票）</td>
+              <td>医保码（参保地；默认仅做身份冲突校验，主投票为空时兜底）</td>
               <td><code>personal_info</code></td>
               <td>1 行</td>
             </tr>
@@ -964,7 +964,7 @@ for img in body["result"]["per_image"]:
 
       <h3>4.2 异步任务级失败（轮询返回 <code>status: "failed"</code>）</h3>
       <div class="callout err">
-        当 <code>GET /api/v1/recognitions/{task_id}</code> 返回 <code>"status": "failed"</code> 时，<strong>应立即停止轮询</strong>，读取 <code>error</code> 字段排查；如需重做请使用新的 <code>request_id</code>。
+        当 <code>GET /api/v1/recognitions/{task_id}</code> 返回 <code>"status": "failed"</code> 时，<strong>应立即停止轮询</strong>，读取 <code>error</code> 字段排查；如需重做，请换用新的 <code>request_id</code>，或先 <code>DELETE</code> 删除该失败任务后再用原 <code>request_id</code> 重提。
       </div>
       <div class="table-wrap">
         <table>
@@ -1028,10 +1028,10 @@ for img in body["result"]["per_image"]:
             <tr>
               <td><code>status.flags</code><br />（复核提醒列表）</td>
               <td>
-                <code>card_cut</code> · <code>section_cut</code> · <code>value_masked</code> · <code>value_unread</code> · <code>id_unmasked</code> · <code>identity_corrected</code> · <code>identity_conflict</code>
+                <code>card_cut</code> · <code>section_cut</code> · <code>value_masked</code> · <code>value_unread</code> · <code>id_unmasked</code> · <code>identity_corrected</code> · <code>identity_conflict</code> · <code>watermark_digits_stripped</code>
               </td>
               <td>
-                <code>card_cut</code> 列表首尾卡片被边缘截断（已自动忽略不入表，仅作提醒）；<code>section_cut</code> PC 表格被截断（仅作提醒）；<code>value_masked</code> 余额隐藏为星号；<code>value_unread</code> 余额无法可靠读取（留空，触发复核）；<code>id_unmasked</code> 原图证件号未打码；<code>identity_corrected</code> 已按同人投票补全/纠偏；<code>identity_conflict</code> 与同人投票冲突（保留原样，触发复核）。
+                <code>card_cut</code> 列表首尾卡片被边缘截断（已自动忽略不入表，仅作提醒）；<code>section_cut</code> PC 表格被截断（仅作提醒）；<code>value_masked</code> 余额隐藏为星号；<code>value_unread</code> 余额无法可靠读取（留空，触发复核）；<code>id_unmasked</code> 原图证件号未打码（系统按完整 15/18 位原样保留，不自动脱敏）；<code>identity_corrected</code> 仅标准表的姓名或证件尾号已纠偏，单图身份不变；<code>identity_conflict</code> 与同人投票冲突（保留原样，触发复核）；<code>watermark_digits_stripped</code> 带水印截图中单位名含数字即复核；连续至少 3 位匹配水印且符合边界规则才清理。
               </td>
             </tr>
             <tr>
@@ -1044,10 +1044,10 @@ for img in body["result"]["per_image"]:
             <tr>
               <td><code>status.anomalies</code><br />（结构化异常列表）</td>
               <td>
-                <code>skipped</code> · <code>unreadable</code> · <code>ocr_failed</code> · <code>partial_ocr</code> · <code>parse_error</code> · <code>unclassified</code> · <code>missing_required_fields</code> · <code>value_unread</code> · <code>identity_conflict</code>
+                <code>skipped</code> · <code>unreadable</code> · <code>ocr_failed</code> · <code>partial_ocr</code> · <code>parse_error</code> · <code>unclassified</code> · <code>missing_required_fields</code> · <code>value_unread</code> · <code>identity_conflict</code> · <code>watermark_digits_stripped</code>
               </td>
               <td>
-                每项为 <code>{"code": "...", "message": "..."}</code>，无异常时为 <code>[]</code>：<code>skipped</code> 小图跳过（短边 &lt; 300px）；<code>unreadable</code> 无法读取/预处理失败；<code>ocr_failed</code> 多次重试后 OCR 全失败；<code>partial_ocr</code> 部分分块 OCR 失败；<code>parse_error</code> 解析报错；<code>unclassified</code> 无法识别类型/布局不符；<code>missing_required_fields</code> 列表卡片或详情页补读后仍缺必填字段；<code>value_unread</code> 首页余额无法判定；<code>identity_conflict</code> 身份与同人投票冲突。
+                每项为 <code>{"code": "...", "message": "..."}</code>，无异常时为 <code>[]</code>：<code>skipped</code> 小图跳过（短边 &lt; 300px）；<code>unreadable</code> 无法读取/预处理失败；<code>ocr_failed</code> 多次重试后 OCR 全失败；<code>partial_ocr</code> 部分分块 OCR 失败；<code>parse_error</code> 解析报错；<code>unclassified</code> 无法识别类型/布局不符；<code>missing_required_fields</code> 列表卡片或详情页补读后仍缺必填字段；<code>value_unread</code> 首页余额无法判定；<code>identity_conflict</code> 身份与同人投票冲突；<code>watermark_digits_stripped</code> 带水印截图的单位名称中存在数字，需人工核对。
               </td>
             </tr>
           </tbody>

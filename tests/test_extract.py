@@ -240,3 +240,13 @@ def test_detail_page_with_query_failed_footer_stays_detail():
 def test_watermark_vote_ignores_business_noise():
     from medins.extract import vote_watermark
     assert vote_watermark(["医保服务 医保服务 参保查询 参保查询"])["name"] == ""
+
+
+def test_long_or_card_pure_query_failed_keeps_failure():
+    md = "查询失败\n\n查询失败原因：未查询到参保信息\n"
+    for form in ("long", "card"):
+        prep = SimpleNamespace(device="phone", form=form, pc_page="", card_cut={})
+        info = extract(md, prep)
+        assert info["page_type"] == "app_query_failed"
+        assert info["status"]["page"] == "query_failed"
+        assert "未查询到参保信息" in info["status"]["detail"]

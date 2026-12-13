@@ -249,7 +249,7 @@ def test_masked_name_follows_vote():
     out, rows = run_person("文件夹随便起的名字", dict(EMPTY_ID), pages)
     assert out["identity"]["name"] == "张示例"
     assert rows[0]["参保人员姓名"] == "张*例"  # masked positions kept
-    assert pages[0]["identity"]["name"] == "张示例"
+    assert pages[0]["identity"]["name"] == ""  # per_image keeps page-own raw identity, not overwritten by batch vote
 
 
 def test_failed_pages_do_not_vote():
@@ -425,6 +425,7 @@ def test_app_home_page_identity_conflict_detected_without_voting(tmp_path):
     }
     out = Runner()._person(PersonInput("default"), {"name": "马力博", "phone": "18200000000", "id_last4": "1516"}, [], [home_entry])
     assert out["identity"]["name"] == "马力博"
+    assert home_entry["identity"] == {"name": "罗*斐", "phone": "", "id_last4": "9026"}
     assert "identity_conflict" in home_entry["status"]["flags"]
     assert home_entry["status"]["needs_review"] is True
 
@@ -448,6 +449,49 @@ def test_app_home_page_identity_conflict_detected_without_voting(tmp_path):
     assert report["review"]["needs_review"] == 1
     assert report["review"]["identity_conflicts"] == ["luo_home.jpg"]
     assert errors == []
+
+    # Even on an expected conflict page, misreading the page's own raw identity (e.g. 罗*斐 -> 罗*飞) MUST count as error
+    gt_typo = {
+        "person": "default",
+        "per_image": [{
+            "image": "luo_home.jpg",
+            "source": {"page_type": "app_home"},
+            "status": {"page": "ok", "detail": "", "flags": ["identity_conflict"]},
+            "identity": {"name": "罗*飞", "phone": "", "id_last4": "9026"},
+            "tables": home_entry["tables"],
+        }],
+    }
+    (gt_dir / "default.json").write_text(__import__("json").dumps(gt_typo, ensure_ascii=False), encoding="utf-8")
+    report_typo, errors_typo = score(gt_dir, pred_path)
+    assert report_typo["page"]["exact"] == 0
+    assert any(e["item"] == "identity.name" for e in errors_typo)
+
+    # Missing raw identity on an identity-bearing page (app_home) MUST also count as error
+    miss_out = __import__("copy").deepcopy(out)
+    miss_out["per_image"][0]["identity"] = {"name": "", "phone": "", "id_last4": ""}
+    miss_pred = tmp_path / "miss_pred.json"
+    miss_pred.write_text(__import__("json").dumps({"persons": [miss_out]}, ensure_ascii=False), encoding="utf-8")
+    report_miss, errors_miss = score(gt_dir, miss_pred)
+    assert report_miss["page"]["exact"] == 0
+    assert any(e["item"] == "identity.name" and e["pred"] == "" for e in errors_miss)
+    assert any(e["item"] == "identity.id_last4" and e["pred"] == "" for e in errors_miss)
+
+    # Unexpected identity_conflict on a non-conflict GT page with wrong identity MUST count as error (not exact=1)
+    gt_no_conflict = {
+        "person": "default",
+        "per_image": [{
+            "image": "luo_home.jpg",
+            "source": {"page_type": "app_home"},
+            "status": {"page": "ok", "detail": "", "flags": []},
+            "identity": {"name": "张三", "phone": "", "id_last4": "9026"},
+            "tables": home_entry["tables"],
+        }],
+    }
+    (gt_dir / "default.json").write_text(__import__("json").dumps(gt_no_conflict, ensure_ascii=False), encoding="utf-8")
+    report_bad, errors_bad = score(gt_dir, pred_path)
+    assert report_bad["page"]["exact"] == 0
+    assert any(e["item"] == "identity_conflict" and e["gt"] is False and e["pred"] is True for e in errors_bad)
+    assert any(e["item"] == "identity.name" for e in errors_bad)
 
     # Same-person app_home (dropped star "罗斐" vs voted "罗宇斐") must NOT false-alarm conflict
     same_entry = {
