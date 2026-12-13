@@ -140,7 +140,7 @@
       "skipped": "图标等小图，丢弃"
     },
     "flags": {
-      "id_unmasked": "图上证件号完整显示（输出仍只给前 3 后 4）",
+      "id_unmasked": "图上证件号完整显示（输出保留完整号码）",
       "identity_conflict": "正文与水印识别出的身份不一致",
       "from_watermark": "identity 来自水印投票",
       "section_cut": "PC 表格被截图底边截断",

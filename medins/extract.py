@@ -215,7 +215,7 @@ def home_balance(md: str, dashes: dict | None) -> tuple[str, str, bool] | None:
     with no value at all; `dashes` (medins.home_card.dash_rows, from the pixels) says which row shows one."""
     if dashes and dashes.get("eye") == "closed":
         return "****", "****", False
-    text = re.sub(r"<!--\s*image\s*-->", " ", md.replace("\\*", "*"))
+    text = re.sub(r"<[^>]+>", " ", md.replace("\\*", "*"))
     i = text.find("医保钱包额度")
     j = text.find("职工医保个人账户余额", i + 1) if i >= 0 else -1
     if i < 0 or j < 0:
@@ -258,7 +258,9 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
         texts = [re.sub(r"^[QＱ@◎⊙]\s*(?=[一-龥])", "", l) for l in lines(md)]  # refresh icon read as "Q"
         raw = [{l: l for l in texts if re.search(r"获取信息失败|重新获取", l)}]
     else:
-        conv = rules.convert(md, wm)["personal_info"]
+        converted = rules.convert(md, wm)
+        conv = converted["personal_info"]
+        status["flags"].extend(converted.get("flags", []))
         for r in conv:  # identity shown on the page body (PC info table, 医保码 card)
             identity["name"] = identity["name"] or r.get("参保人员姓名", "")
             if r.get("身份证号"):
@@ -284,7 +286,7 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
                 for col, label in (("医保账户余额", "职工医保个人账户余额"), ("缴费基数", "月缴费基数")):
                     if dash[col] and not raw[0].get(label):
                         raw[0][label] = dash[col]
-            conv = [{**r, **{c: v for c, v in dash.items() if v and not r.get(c)}} for r in conv] or [{}]
+            conv = [{**r, **{c: v for c, v in dash.items() if v and not r.get(c)}} for r in (conv or [{}])]
         elif page_type == "app_home":
             extra["参保地"] = region_after_title(md, "电子凭证", look=3)
             if raw or extra["参保地"]:

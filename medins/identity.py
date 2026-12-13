@@ -19,6 +19,18 @@ from collections import Counter
 KEYS = ("name", "phone", "id_last4")
 
 
+def _is_dropped_star(shown: str, voted: str) -> bool:
+    """True when `shown` is just `voted` with one or more middle characters omitted (OCR dropped `*`)."""
+    s = shown.replace("*", "")
+    v = voted.replace("*", "")
+    if not s or len(s) >= len(voted):
+        return False
+    # Exact match of visible chars (e.g. "罗斐" vs "罗*斐") or matching first+last char (e.g. "罗斐" vs "罗宇斐")
+    if "*" in voted and s == v:
+        return True
+    return len(s) >= 2 and s[0] == voted[0] and s[-1] == voted[-1]
+
+
 def fill_masked(shown: str, voted: str) -> str | None:
     """Keep the * positions of a shown value, take every other character from the voted one. IDs align at the tail
     (voted = last 4); names need the same length. None = cannot be aligned or conflicts with voted identity."""
@@ -30,7 +42,19 @@ def fill_masked(shown: str, voted: str) -> str | None:
         if visible and sum(a.upper() == b.upper() for a, b in visible) < max(1, len(visible) - 1):
             return None
         return shown[:-4] + "".join(a if a == "*" else b for a, b in zip(tail, voted))
+    if "*" in voted:
+        # Voted name itself is masked: never overwrite shown; only flag conflict if visible chars disagree
+        s_clean = re.sub(r"[*＊]+", "*", shown)
+        if s_clean == voted or _is_dropped_star(shown, voted):
+            return shown
+        if len(s_clean) == len(voted):
+            visible = [(a, b) for a, b in zip(s_clean, voted) if a != "*" and b != "*"]
+            if visible and any(a == b for a, b in visible):
+                return shown
+        return None
     if len(shown) != len(voted):
+        if _is_dropped_star(shown, voted):
+            return shown
         return None
     visible = [(a, b) for a, b in zip(shown, voted) if a != "*"]
     if visible and not any(a == b for a, b in visible):
@@ -49,13 +73,15 @@ def person_vote(wm: dict, results) -> tuple[dict, dict]:
     for res in results:
         for r in res["personal_info"]:
             n, i = re.sub(r"\s", "", r.get("参保人员姓名", "")), re.sub(r"\s", "", r.get("身份证号", ""))
-            if re.fullmatch(r"[一-龥*]{2,5}", n) and re.search(r"[一-龥]", n):
-                (masked if "*" in n else main)["name"][n] += 1
+            n_norm = re.sub(r"[*＊]+", "*", n)
+            if re.fullmatch(r"[一-龥*]{2,5}", n_norm) and re.search(r"[一-龥]", n_norm):
+                (masked if "*" in n_norm else main)["name"][n_norm] += 1
             if re.search(r"\d{3}[\dXx]$", i):
                 (masked if "*" in i else main)["id_last4"][i[-4:].upper()] += 1
     out, votes = {}, {}
     for k in KEYS:
-        c = Counter({v: n for v, n in (main[k] or masked[k]).items() if "*" not in v})
+        pool = main[k] or masked[k]
+        c = Counter(pool if k == "name" else {v: n for v, n in pool.items() if "*" not in v})
         votes[k] = dict(c)
         if not c:
             out[k] = ""

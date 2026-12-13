@@ -309,6 +309,36 @@ def test_single_char_ocr_typo_still_corrects():
     assert "identity_conflict" not in pages[0]["status"]["flags"]
 
 
+def test_full_unmasked_id_is_preserved():
+    from medins.normalize import norm_id
+    full = "110101199001011234"
+    assert norm_id(full) == full
+    assert norm_id("11010119900101123x") == "11010119900101123X"
+    assert norm_id("110***********1234") == "110***1234"
+    pages = [page("张示例", full, full), page("张*例", "110***1234", "110***********1234")]
+    out, rows = run_person("张示例", {"name": "", "phone": "", "id_last4": "1234"}, pages)
+    assert out["identity"]["id_last4"] == "1234"
+    assert rows[0]["身份证号"] == full
+    assert rows[1]["身份证号"] == "110***1234"
+
+
+def test_masked_only_name_votes_and_dropped_star_does_not_conflict():
+    # No unmasked name anywhere: masked names ("罗*斐" and "罗**斐") merge and win identity.name
+    pages = [page("罗*斐"), page("罗**斐"), page("罗斐")]
+    # Put "罗斐" only in a separate case where voted is unmasked "罗宇斐" or masked "罗*斐"
+    out, rows = run_person("batch", dict(EMPTY_ID), pages[:2])
+    assert out["identity"]["name"] == "罗*斐"
+    assert out["identity_votes"]["name"] == {"罗*斐": 2}
+    assert all("identity_conflict" not in p["status"]["flags"] for p in pages[:2])
+
+    # OCR dropped `*` ("罗斐" vs voted "罗宇斐") must not false-alarm identity_conflict
+    dropped = [page("罗斐"), page("罗宇斐")]
+    out2, rows2 = run_person("batch", {"name": "罗宇斐", "phone": "", "id_last4": ""}, dropped)
+    assert out2["identity"]["name"] == "罗宇斐"
+    assert rows2[0]["参保人员姓名"] == "罗斐"
+    assert "identity_conflict" not in dropped[0]["status"]["flags"]
+
+
 def test_multi_part_to_std_uses_batch(monkeypatch):
     runner = Runner(prep_workers=1, api_workers=2, std_model=None)
     runner.std_model = "vlm"

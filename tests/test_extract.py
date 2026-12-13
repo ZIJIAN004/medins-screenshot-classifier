@@ -147,3 +147,52 @@ def test_card_title_bar_read_as_dash():
           "<tr><td>参保险种</td><td>城乡居民基本医疗保险</td></tr><tr><td>参保状态</td><td>暂停参保</td></tr>"
           "<tr><td>本次参保日期</td><td>2015-11-01</td></tr></table>\n")
     assert row(extract(md, PHONE))[0]["参保地"] == "示例省示例市本级"
+
+
+def test_strip_watermark_keeps_real_company_digits():
+    from medins._md_rules import strip_watermark
+    from medins.pipeline import annotate_review
+    empty = {"name": "", "phone": "", "id_last4": ""}
+    f_empty = set()
+    assert strip_watermark("参保单位名称", "360科技有限公司", empty, f_empty) == "360科技有限公司"
+    assert not f_empty
+
+    wm = {"name": "张示例", "phone": "13812345678", "id_last4": "2319"}
+    # Company with digits on a watermarked image: digits not matching >=3 watermark digits stay intact, but flagged suspicious
+    f1 = set()
+    assert strip_watermark("参保单位名称", "360科技有限公司", wm, f1) == "360科技有限公司"
+    assert "watermark_digits_stripped" in f1
+    f2 = set()
+    assert strip_watermark("参保单位名称", "示例科技有限公司 3", wm, f2) == "示例科技有限公司 3"
+    assert "watermark_digits_stripped" in f2
+    # Clean company without digits on watermarked image: not flagged
+    f3 = set()
+    assert strip_watermark("参保单位名称", "示例科技有限公司", wm, f3) == "示例科技有限公司"
+    assert not f3
+    # Trailing watermark tail matched (>=3 digits): stripped AND flagged
+    f4 = set()
+    assert strip_watermark("参保单位名称", "示例科技有限公司 2319", wm, f4) == "示例科技有限公司"
+    assert "watermark_digits_stripped" in f4
+
+    md = ("# 参保记录查询\n\n## 江苏省示例市\n\n单位名称 示例科技有限公司 3\n\n"
+          "参保险种 职工基本医疗保险\n\n参保状态 正常参保\n\n本次参保日期 2024-01-01\n")
+    info = extract(md, PHONE, wm)
+    assert info["tables"][0]["rows"][0][9] == "示例科技有限公司 3"
+    assert "watermark_digits_stripped" in info["status"]["flags"]
+    entry = {"source": {"page_type": info["page_type"]}, "status": {**info["status"], "process": "ok"},
+             "tables": info["tables"], "raw": info["raw"]}
+    annotate_review(entry)
+    assert entry["status"]["needs_review"] is True
+    assert any(a["code"] == "watermark_digits_stripped" for a in entry["status"]["anomalies"])
+
+
+def test_home_balance_ignores_html_attributes():
+    md = HOME_HEAD + '医保钱包额度 10.00\n职工医保个人账户余额\n<table><tr><td colspan="2">20.00</td></tr></table>\n'
+    assert _home(md, {"upper": False, "lower": False}) == ("20.00", [])
+
+
+def test_insurance_query_empty_conv_keeps_pixel_dashes():
+    md = "## 参保查询\n\n示例区\n\n职工基本医疗保险\n\n职工医保个人账户余额(元)\n\n月缴费基数(元)\n"
+    prep = SimpleNamespace(device="phone", form="short", pc_page="", card_cut={}, value_dashes={"left": "—", "right": "--"})
+    r = row_of(extract(md, prep))
+    assert (r["参保地"], r["医保账户余额"], r["缴费基数"]) == ("示例区", "—", "--")

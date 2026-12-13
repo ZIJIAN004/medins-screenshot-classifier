@@ -231,6 +231,8 @@ def annotate_review(entry: dict, failed_parts: int | None = None, total_parts: i
             anomalies.append({"code": "value_unread", "message": "首页金额区域无法确定账户余额"})
         if "identity_conflict" in flags:
             anomalies.append({"code": "identity_conflict", "message": "页面身份信息与同人其他截图不一致"})
+        if "watermark_digits_stripped" in flags:
+            anomalies.append({"code": "watermark_digits_stripped", "message": "带水印截图中单位名称含数字或触发了水印数字清理，请核对原文"})
 
     st["needs_review"] = bool(anomalies)
     st["anomalies"] = anomalies

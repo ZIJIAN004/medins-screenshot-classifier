@@ -75,6 +75,8 @@ def norm_amount(value: str) -> str:
 
 def norm_id(value: str) -> str:
     v = re.sub(r"\s", "", value)
+    if re.fullmatch(r"\d{15}|\d{17}[\dXx]", v):
+        return v.upper()
     m = re.fullmatch(r"(\d{3})[\d*＊.]*?(\d{3}[\dXx])", v)
     return f"{m.group(1)}***{m.group(2).upper()}" if m else value
 
