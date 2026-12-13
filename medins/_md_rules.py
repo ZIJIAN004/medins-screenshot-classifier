@@ -212,34 +212,39 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 HAN_COLS = {"参保地", "参保险种", "参保身份", "参保状态", "工作状态", "参保单位名称", "证件类型"}
 
 
-def strip_watermark(col, v, wm, flags=None):
+def strip_watermark(col, v, wm, flags=None, has_watermark=None):
     if not v:
         return v
     if col in ("参保时间",):
         m = DATE.search(v); return m.group(0) if m else v
-    if wm and any(wm.values()) and col in HAN_COLS:
-        wm_name = wm.get("name", "")
-        if len(wm_name) >= 2:
-            # Only strip watermark name when separated by whitespace/digits/boundaries, never inside words like 平安科技有限公司
-            v = re.sub(rf"(?:^|(?<=[\s\d])){re.escape(wm_name)}(?=$|[\s\d])", "", v)
-        wm_nums = [s.upper() for s in (wm.get("phone", ""), wm.get("id_last4", "")) if s]
-        if wm_nums:
-            before_digits = v
-            def _drop_wm_digits(match):
-                tok = match.group(0).strip().upper()
-                return "" if len(tok) >= 3 and any(tok in src for src in wm_nums) else match.group(0)
-            v = re.sub(r"(?<![一-龥（(])\d[\dXx]{2,10}(?![一-龥）)])", _drop_wm_digits, v)
-            v = re.sub(r"^[\dXx\s]+|[\dXx\s]+$", _drop_wm_digits, v.strip())
-            if flags is not None and (
-                v.strip() != before_digits.strip()
-                or (col == "参保单位名称" and re.search(r"\d", before_digits))
-            ):
-                flags.add("watermark_digits_stripped")
+    active_wm = bool(wm and any(wm.values()))
+    if has_watermark is None:
+        has_watermark = active_wm
+    if has_watermark and col in HAN_COLS:
+        before_digits = v
+        if active_wm:
+            wm_name = wm.get("name", "")
+            if len(wm_name) >= 2:
+                # Only strip watermark name when separated by whitespace/digits/boundaries, never inside words like 平安科技有限公司
+                v = re.sub(rf"(?:^|(?<=[\s\d])){re.escape(wm_name)}(?=$|[\s\d])", "", v)
+            wm_nums = [s.upper() for s in (wm.get("phone", ""), wm.get("id_last4", "")) if s]
+            if wm_nums:
+                before_digits = v
+                def _drop_wm_digits(match):
+                    tok = match.group(0).strip().upper()
+                    return "" if len(tok) >= 3 and any(tok in src for src in wm_nums) else match.group(0)
+                v = re.sub(r"(?<![一-龥（(])\d[\dXx]{2,10}(?![一-龥）)])", _drop_wm_digits, v)
+                v = re.sub(r"^[\dXx\s]+|[\dXx\s]+$", _drop_wm_digits, v.strip())
+        if flags is not None and (
+            v.strip() != before_digits.strip()
+            or (col == "参保单位名称" and re.search(r"\d", before_digits))
+        ):
+            flags.add("watermark_digits_stripped")
         v = v.strip()
     return v.strip()
 
 
-def convert(md, wm=None):
+def convert(md, wm=None, has_watermark=None):
     toks = tokens(md)
     rows, cur = [], None
     identity_name = identity_id = ""
@@ -272,7 +277,7 @@ def convert(md, wm=None):
         if identity_name and not target["参保人员姓名"]: target["参保人员姓名"] = identity_name
         if identity_id and not target["身份证号"]: target["身份证号"] = identity_id
     flags = set()
-    rows = [{k: strip_watermark(k, v, wm, flags) for k, v in r.items()} for r in rows]
+    rows = [{k: strip_watermark(k, v, wm, flags, has_watermark=has_watermark) for k, v in r.items()} for r in rows]
     rows = [r for r in rows if any(r.values())]
     pay = []
     if re.search(r"缴费(日期|时间|年月|金额|记录)", md):

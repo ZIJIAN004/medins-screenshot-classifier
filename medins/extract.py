@@ -258,8 +258,9 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
         texts = [re.sub(r"^[QＱ@◎⊙]\s*(?=[一-龥])", "", l) for l in lines(md)]  # refresh icon read as "Q"
         raw = [{l: l for l in texts if re.search(r"获取信息失败|重新获取", l)}]
     else:
-        page_wm = wm if getattr(prep, "watermark", True) else None
-        converted = rules.convert(md, page_wm)
+        has_wm = getattr(prep, "watermark", None)
+        page_wm = wm if (has_wm is not False) else None
+        converted = rules.convert(md, page_wm, has_watermark=has_wm)
         conv = converted["personal_info"]
         status["flags"].extend(converted.get("flags", []))
         for r in conv:  # identity shown on the page body (PC info table, 医保码 card)
@@ -315,7 +316,8 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
             if any(row.values()):
                 rows.append(row)
         substantive = any(v for r in rows for k, v in r.items() if k not in ("参保地", "参保险种"))
-        if NO_RECORD.search(t) and not substantive:
+        pay_no_record = bool(re.search(r"缴费(?:记录|明细|信息)[^，。；\n]{0,6}(?:暂无|无)", t))
+        if NO_RECORD.search(t) and not substantive and not (pay_no_record and any(r.get("参保地") and r.get("参保险种") for r in rows)):
             rows = []
             status["page"] = "no_record"
         if not page_type and not rows:

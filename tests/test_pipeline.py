@@ -323,13 +323,12 @@ def test_full_unmasked_id_is_preserved():
 
 
 def test_masked_only_name_votes_and_dropped_star_does_not_conflict():
-    # No unmasked name anywhere: masked names ("罗*斐" and "罗**斐") merge and win identity.name
+    # No unmasked name anywhere: masked names ("罗*斐" and "罗**斐") merge and win even if one page dropped `*` ("罗斐")
     pages = [page("罗*斐"), page("罗**斐"), page("罗斐")]
-    # Put "罗斐" only in a separate case where voted is unmasked "罗宇斐" or masked "罗*斐"
-    out, rows = run_person("batch", dict(EMPTY_ID), pages[:2])
+    out, rows = run_person("batch", dict(EMPTY_ID), pages)
     assert out["identity"]["name"] == "罗*斐"
     assert out["identity_votes"]["name"] == {"罗*斐": 2}
-    assert all("identity_conflict" not in p["status"]["flags"] for p in pages[:2])
+    assert all("identity_conflict" not in p["status"]["flags"] for p in pages)
 
     # OCR dropped `*` ("罗斐" vs voted "罗宇斐") must not false-alarm identity_conflict
     dropped = [page("罗斐"), page("罗宇斐")]
@@ -337,6 +336,23 @@ def test_masked_only_name_votes_and_dropped_star_does_not_conflict():
     assert out2["identity"]["name"] == "罗宇斐"
     assert rows2[0]["参保人员姓名"] == "罗斐"
     assert "identity_conflict" not in dropped[0]["status"]["flags"]
+
+
+def test_fullwidth_star_and_same_surname_conflict():
+    # Full-width star is preserved instead of overwritten
+    fw = [page("张＊三"), page("张小三")]
+    _, rows_fw = run_person("batch", {"name": "张小三", "phone": "", "id_last4": ""}, fw)
+    assert rows_fw[0]["参保人员姓名"] == "张＊三"
+    assert "identity_conflict" not in fw[0]["status"]["flags"]
+
+    # Two-char name mismatch ("张三" vs "张四") or multi-char >=2 mismatches ("欧阳小明" vs "欧某大华") -> conflict, not overwrite
+    p2 = [page("张三")]
+    _, r2 = run_person("batch", {"name": "张四", "phone": "", "id_last4": ""}, p2)
+    assert r2[0]["参保人员姓名"] == "张三" and "identity_conflict" in p2[0]["status"]["flags"]
+
+    p4 = [page("欧阳小明")]
+    _, r4 = run_person("batch", {"name": "欧某大华", "phone": "", "id_last4": ""}, p4)
+    assert r4[0]["参保人员姓名"] == "欧阳小明" and "identity_conflict" in p4[0]["status"]["flags"]
 
 
 def test_split_cards_never_merge_across_card_boundaries():

@@ -195,6 +195,12 @@ def test_strip_watermark_keeps_real_company_digits():
     info_no_wm = extract(md, no_wm_prep, wm)
     assert "watermark_digits_stripped" not in info_no_wm["status"]["flags"]
 
+    # P1-1: screenshot with watermark=True still flags company digits even if watermark OCR missed digits
+    wm_name_only = {"name": "张示例", "phone": "", "id_last4": ""}
+    wm_prep = SimpleNamespace(device="phone", form="short", pc_page="", watermark=True)
+    info_wm_only = extract(md, wm_prep, wm_name_only)
+    assert "watermark_digits_stripped" in info_wm_only["status"]["flags"]
+
 
 def test_home_balance_ignores_html_attributes():
     md = HOME_HEAD + '医保钱包额度 10.00\n职工医保个人账户余额\n<table><tr><td colspan="2">20.00</td></tr></table>\n'
@@ -213,6 +219,13 @@ def test_no_record_with_region_picker_is_not_fake_row():
     info = extract(md, PHONE)
     assert info["status"]["page"] == "no_record"
     assert info["tables"] == []
+
+
+def test_local_payment_no_record_keeps_insured_row():
+    md = "## 参保信息\n\n参保地 南京市\n\n参保险种 职工基本医疗保险\n\n缴费记录 暂无数据\n"
+    info = extract(md, PHONE)
+    assert info["status"]["page"] == "ok"
+    assert row_of(info)["参保地"] == "南京市" and row_of(info)["参保险种"] == "职工基本医疗保险"
 
 
 def test_detail_page_with_query_failed_footer_stays_detail():

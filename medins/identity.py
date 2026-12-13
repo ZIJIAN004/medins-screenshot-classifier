@@ -42,24 +42,28 @@ def fill_masked(shown: str, voted: str) -> str | None:
         if visible and sum(a.upper() == b.upper() for a, b in visible) < max(1, len(visible) - 1):
             return None
         return shown[:-4] + "".join(a if a == "*" else b for a, b in zip(tail, voted))
+    shown_norm = shown.replace("＊", "*")
     if "*" in voted:
         # Voted name itself is masked: never overwrite shown; only flag conflict if visible chars disagree
-        s_clean = re.sub(r"[*＊]+", "*", shown)
-        if s_clean == voted or _is_dropped_star(shown, voted):
+        s_clean = re.sub(r"\*+", "*", shown_norm)
+        if s_clean == voted or _is_dropped_star(shown_norm, voted):
             return shown
         if len(s_clean) == len(voted):
             visible = [(a, b) for a, b in zip(s_clean, voted) if a != "*" and b != "*"]
-            if visible and any(a == b for a, b in visible):
+            if visible and sum(a != b for a, b in visible) <= (1 if len(visible) >= 3 else 0):
                 return shown
         return None
-    if len(shown) != len(voted):
-        if _is_dropped_star(shown, voted):
+    if len(shown_norm) != len(voted):
+        if _is_dropped_star(shown_norm, voted):
             return shown
         return None
-    visible = [(a, b) for a, b in zip(shown, voted) if a != "*"]
-    if visible and not any(a == b for a, b in visible):
-        return None
-    return "".join(a if a == "*" else b for a, b in zip(shown, voted))
+    visible = [(a, b) for a, b in zip(shown_norm, voted) if a != "*"]
+    if visible:
+        mismatches = sum(a != b for a, b in visible)
+        max_err = 1 if len(shown_norm) >= 3 and len(visible) >= 2 else 0
+        if mismatches > max_err:
+            return None
+    return "".join(a if a in ("*", "＊") else b for a, b in zip(shown, voted))
 
 
 def person_vote(wm: dict, results) -> tuple[dict, dict]:
@@ -78,6 +82,12 @@ def person_vote(wm: dict, results) -> tuple[dict, dict]:
                 (masked if "*" in n_norm else main)["name"][n_norm] += 1
             if re.search(r"\d{3}[\dXx]$", i):
                 (masked if "*" in i else main)["id_last4"][i[-4:].upper()] += 1
+    if masked["name"]:
+        # A candidate like "罗斐" that equals a masked name ("罗*斐") with `*` dropped is an OCR artifact, not unmasked
+        dropped_forms = {m.replace("*", "") for m in masked["name"]}
+        for v in list(main["name"]):
+            if v in dropped_forms and v != wm.get("name"):
+                del main["name"][v]
     out, votes = {}, {}
     for k in KEYS:
         pool = main[k] or masked[k]
