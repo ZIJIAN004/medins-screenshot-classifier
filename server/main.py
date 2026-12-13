@@ -98,9 +98,13 @@ def submit(form, scope):
                 if max(image.size) > 32768 or image.width * image.height > 30000000 or pixels > 250000000:
                     raise HTTPException(413, 'Pixel limit exceeded')
                 extension = image.format.lower()
-                image.verify()
-            with Image.open(io.BytesIO(data), formats=['JPEG', 'PNG']) as image:
-                image.load()
+                if extension == 'png':
+                    image.verify()
+                else:
+                    image.load()
+            if extension == 'png':
+                with Image.open(io.BytesIO(data), formats=['PNG']) as image:
+                    image.load()
         except Image.DecompressionBombError:
             raise HTTPException(413, 'Pixel limit exceeded') from None
         except (OSError, ValueError, SyntaxError, EOFError):

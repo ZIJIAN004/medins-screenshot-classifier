@@ -48,6 +48,7 @@ def initialize():
                 result TEXT, finished REAL, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, created REAL
             );
             CREATE TABLE IF NOT EXISTS images (task_id TEXT, name TEXT, data BLOB);
+            CREATE INDEX IF NOT EXISTS idx_images_task_id ON images(task_id);
             CREATE TABLE IF NOT EXISTS heartbeat (id INTEGER PRIMARY KEY, updated REAL);
             CREATE TABLE IF NOT EXISTS clients (
                 name TEXT PRIMARY KEY, scope TEXT UNIQUE NOT NULL, digest TEXT UNIQUE NOT NULL

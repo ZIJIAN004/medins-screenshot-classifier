@@ -26,6 +26,15 @@ import requests
 BASE = "https://mineru.net/api/v1/agent/parse"
 THROTTLE_RETRIES = 10
 MAX_BACKOFF = 60.0
+MAX_BATCH = 50
+
+
+def _poll_delay(base: float, step: int) -> float:
+    """Progressive polling: shorter initial waits for fast cards, tapering up to base."""
+    if base <= 0:
+        return 0.0
+    factor = 0.35 if step == 0 else (0.65 if step == 1 else 1.0)
+    return base * factor
 
 
 class MinerUError(RuntimeError):
@@ -102,8 +111,10 @@ class MinerUAgent:
         task = r["data"]
         self._request("PUT", task["file_url"], want_json=False, data=data, timeout=120)
         t0 = time.time()
+        step = 0
         while True:
-            time.sleep(self.poll)
+            time.sleep(_poll_delay(self.poll, step))
+            step += 1
             state = self._request("GET", f"{self.base}/{task['task_id']}", timeout=60).get("data") or {}
             if state.get("state") == "done":
                 return self._request("GET", state["markdown_url"], want_json=False, timeout=60).text
@@ -136,6 +147,8 @@ class MinerUStandard(MinerUAgent):
     signed URL -> poll GET /extract-results/batch/{id} -> download the result zip and read its .md.
     """
     cooldown = _Cooldown()  # its own: standard API throttling does not pause the Agent API
+    _transfer_sem = threading.BoundedSemaphore(8)  # cap concurrent unsigned uploads/downloads across all threads
+    _retry_sem = threading.BoundedSemaphore(4)  # cap concurrent individual fallback retries across all batches
 
     def __init__(self, model: str = "pipeline", token: str | None = None, retries: int = 3, task_timeout: float = 600,
                  poll: float = 3.0):
@@ -144,28 +157,211 @@ class MinerUStandard(MinerUAgent):
         self.session.headers["Authorization"] = f"Bearer {token or load_token()}"
         self.plain = requests.Session()  # signed upload / download URLs must not carry the token
 
-    def _parse_once(self, data: bytes, name: str) -> str:
+    def _plain_request(self, method: str, url: str, **kw):
+        """Thread-safe unsigned request bounded by the shared transfer semaphore."""
+        with self._transfer_sem:
+            if type(self.plain) is requests.Session:
+                with requests.Session() as s:
+                    return self._request(method, url, want_json=False, session=s, **kw)
+            return self._request(method, url, want_json=False, session=self.plain, **kw)
+
+    def _download_zip_md(self, url: str) -> str:
         import io
         import zipfile
+        z = self._plain_request("GET", url, timeout=120)
+        with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
+            md = next((n for n in zf.namelist() if n.endswith(".md")), None)
+            return zf.read(md).decode("utf-8") if md else ""
+
+    def _parse_once(self, data: bytes, name: str, session=None) -> str:
+        req = session or self.session
         body = {"files": [{"name": name}], "model_version": self.model, "enable_table": True, "language": "ch",
                 "enable_formula": False}
-        r = self._request("POST", f"{self.base}/file-urls/batch", json=body, timeout=60)
+        r = self._request("POST", f"{self.base}/file-urls/batch", json=body, session=req, timeout=60)
         if r.get("code") != 0:
             raise MinerUError(f"submit {r.get('code')} {r.get('msg')}")
         batch, url = r["data"]["batch_id"], r["data"]["file_urls"][0]
-        self._request("PUT", url, want_json=False, session=self.plain, data=data, timeout=120)
-        t0 = time.time()
+        self._plain_request("PUT", url, data=data, timeout=120)
+        t0 = time.monotonic()
+        step = 0
         while True:
-            time.sleep(self.poll)
-            g = self._request("GET", f"{self.base}/extract-results/batch/{batch}", timeout=60)
+            time.sleep(_poll_delay(self.poll, step))
+            step += 1
+            g = self._request("GET", f"{self.base}/extract-results/batch/{batch}", session=req, timeout=60)
+            if g.get("code") not in (None, 0):
+                raise MinerUError(f"poll {g.get('code')} {g.get('msg')}")
             items = (g.get("data") or {}).get("extract_result") or []
             state = items[0] if items else {}
             if state.get("state") == "done":
-                z = self._request("GET", state["full_zip_url"], want_json=False, session=self.plain, timeout=120)
-                with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
-                    md = next((n for n in zf.namelist() if n.endswith(".md")), None)
-                    return zf.read(md).decode("utf-8") if md else ""
+                if not state.get("full_zip_url"):
+                    raise MinerUError("task done without full_zip_url")
+                return self._download_zip_md(state["full_zip_url"])
             if state.get("state") == "failed":
                 raise MinerUError(f"task failed: {state.get('err_msg', '')}")
-            if time.time() - t0 > self.task_timeout:
+            if time.monotonic() - t0 > self.task_timeout:
                 raise MinerUError("task timeout")
+
+    def _parse_batch_once(self, items: list[tuple[bytes, str]]) -> list[str | None]:
+        import concurrent.futures as cf
+        n = len(items)
+        body = {"files": [{"name": name, "data_id": str(i)} for i, (_, name) in enumerate(items)],
+                "model_version": self.model, "enable_table": True, "language": "ch", "enable_formula": False}
+        r = self._request("POST", f"{self.base}/file-urls/batch", json=body, timeout=60)
+        if r.get("code") != 0:
+            raise MinerUError(f"submit {r.get('code')} {r.get('msg')}")
+        data_obj = r.get("data") or {}
+        batch, urls = data_obj.get("batch_id"), data_obj.get("file_urls") or []
+        if not batch or len(urls) != n:
+            raise MinerUError(f"batch submit mismatch: expected {n} urls, got {len(urls)}")
+
+        failed: set[int] = set()
+        with cf.ThreadPoolExecutor(max_workers=min(4, n)) as pool:
+            futs = {pool.submit(self._plain_request, "PUT", url, data=data, timeout=120): i
+                    for i, ((data, _), url) in enumerate(zip(items, urls))}
+            for f in cf.as_completed(futs):
+                try:
+                    f.result()
+                except Exception:
+                    failed.add(futs[f])
+        if len(failed) == n:
+            return [None] * n
+
+        name_counts: dict[str, int] = {}
+        for _, name in items:
+            name_counts[name] = name_counts.get(name, 0) + 1
+        unique_names = {name: i for i, (_, name) in enumerate(items) if name_counts[name] == 1}
+
+        id_map = {str(i): i for i in range(n)}
+        done_urls: dict[int, str] = {}
+        t0 = time.monotonic()
+        step = 0
+        while len(done_urls) + len(failed) < n:
+            time.sleep(_poll_delay(self.poll, step))
+            step += 1
+            try:
+                g = self._request("GET", f"{self.base}/extract-results/batch/{batch}", timeout=60)
+                if not isinstance(g, dict):
+                    raise MinerUError("poll response not dict")
+                if g.get("code") not in (None, 0):
+                    raise MinerUError(f"poll {g.get('code')} {g.get('msg')}")
+                data_field = g.get("data")
+                if data_field is None:
+                    results = []
+                elif isinstance(data_field, dict):
+                    raw_res = data_field.get("extract_result")
+                    if raw_res is None:
+                        results = []
+                    elif isinstance(raw_res, list):
+                        results = raw_res
+                    else:
+                        raise MinerUError("extract_result not list")
+                else:
+                    raise MinerUError("poll data not dict")
+            except Exception:
+                if done_urls:
+                    break  # preserve already-completed items; unresolved ones will retry individually
+                raise
+            matched: list[tuple[int, dict]] = []
+            # Pass 1: exact submitted data_id only (reject non-canonical aliases like "00")
+            unmatched_no_id: list[dict] = []
+            for state in results:
+                if not isinstance(state, dict):
+                    continue
+                did = state.get("data_id")
+                if did is not None and str(did) != "":
+                    if isinstance(did, (str, int)) and not isinstance(did, bool):
+                        key = str(did)
+                        if key in id_map:
+                            matched.append((id_map[key], state))
+                else:
+                    unmatched_no_id.append(state)
+            # Pass 2: unique file_name for entries without data_id
+            claimed = {idx for idx, _ in matched}
+            for state in unmatched_no_id:
+                fname = state.get("file_name")
+                if isinstance(fname, str) and fname in unique_names and unique_names[fname] not in claimed:
+                    idx = unique_names[fname]
+                    matched.append((idx, state))
+                    claimed.add(idx)
+            for idx, state in matched:
+                if idx in done_urls or idx in failed:
+                    continue
+                st = state.get("state")
+                if st == "done":
+                    zip_url = state.get("full_zip_url")
+                    if isinstance(zip_url, str) and zip_url:
+                        done_urls[idx] = zip_url
+                    else:
+                        failed.add(idx)
+                elif st == "failed":
+                    failed.add(idx)
+            if time.monotonic() - t0 > self.task_timeout:
+                break
+
+        out: list[str | None] = [None] * n
+        if done_urls:
+            with cf.ThreadPoolExecutor(max_workers=min(4, len(done_urls))) as pool:
+                futs = {pool.submit(self._download_zip_md, url): idx for idx, url in done_urls.items()}
+                for f in cf.as_completed(futs):
+                    try:
+                        out[futs[f]] = f.result()
+                    except Exception:
+                        out[futs[f]] = None
+        return out
+
+    def parse_batch(self, items: list[tuple[bytes, str]]) -> list[str | None]:
+        """Submit multiple images in one /file-urls/batch request, retrying only failed items within retry budget."""
+        import concurrent.futures as cf
+        if not items:
+            return []
+        if len(items) == 1:
+            try:
+                return [self.parse(*items[0])]
+            except Exception:
+                return [None]
+        max_attempts = self.retries + 1
+        out: list[str | None] = []
+        for start in range(0, len(items), MAX_BATCH):
+            chunk = items[start:start + MAX_BATCH]
+            chunk_out: list[str | None] | None = None
+            attempts_used = 0
+            for attempt in range(max_attempts):
+                attempts_used += 1
+                try:
+                    chunk_out = self._parse_batch_once(chunk)
+                    break
+                except Exception:
+                    if attempt < self.retries:
+                        time.sleep(min(30, 2 ** attempt) + random.random())
+            if chunk_out is None:
+                out.extend([None] * len(chunk))
+                continue
+            remaining = max_attempts - attempts_used
+            missing = [i for i, md in enumerate(chunk_out) if md is None]
+            if missing and remaining > 0:
+                parallel = len(missing) > 1 and type(self.session) is requests.Session
+
+                def retry_one(idx: int) -> tuple[int, str | None]:
+                    data, name = chunk[idx]
+                    for r in range(remaining):
+                        try:
+                            time.sleep(min(30, 2 ** (attempts_used - 1 + r)) + random.random())
+                            with self._retry_sem:
+                                if parallel:
+                                    with requests.Session() as s:
+                                        s.headers.update(self.session.headers)
+                                        return idx, self._parse_once(data, name, session=s)
+                                return idx, self._parse_once(data, name)
+                        except Exception:
+                            pass
+                    return idx, None
+
+                if len(missing) == 1:
+                    idx, md = retry_one(missing[0])
+                    chunk_out[idx] = md
+                else:
+                    with cf.ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
+                        for idx, md in pool.map(retry_one, missing):
+                            chunk_out[idx] = md
+            out.extend(chunk_out)
+        return out

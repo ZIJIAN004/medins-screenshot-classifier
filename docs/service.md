@@ -1,5 +1,7 @@
 # Diligram 医保识别 HTTP 服务
 
+业务后端接入请看 [HTTP API v1](api.md) 和 [完整结果响应](../schema/http_result_example.json)。
+
 WSL 或 Linux 单机，仅后端调用。API 和单个 worker 共享本地 SQLite。named volume 必须位于宿主机本地盘，WAL 不适用于 NFS/SMB。使用 `synchronous=NORMAL` 和 2 秒锁等待，断电可能损失最近提交。不需要 GPU。切图、水印提取和结果合并在本机；原流程可能将整屏、卡片、水印和身份信息发往 MinerU。正式使用前确认数据外发授权及服务商留存规则。
 
 默认 `TASK_WORKERS=1`，每批一个独立 Runner、`PREP_WORKERS=2` 个预处理进程、`AGENT_WORKERS=8` 和 `STD_WORKERS=4` 个远端线程。Agent 预算大于 1 时预留一个给整页和标题兜底，否则共用唯一线程。批数会成倍放大内存和远端并发。

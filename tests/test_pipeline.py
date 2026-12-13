@@ -276,3 +276,34 @@ def test_card_from_page_matches_title_occurrence():
     assert "丙公司" in card_from_page(cards, 2, page)
     assert card_from_page(["## 示例省丁市"], 0, page) == ""
     assert "甲公司" in card_from_page(["查看详情", "x", "y"], 0, page)  # no title: by position, same card count
+
+
+def test_single_image_skips_process_pool(monkeypatch):
+    def fail_pool(*args, **kwargs):
+        raise AssertionError("ProcessPoolExecutor should not be created for 1 image")
+
+    runner = Runner(prep_workers=4, api_workers=2, std_model=None)
+    monkeypatch.setattr(pipeline.cf, "ProcessPoolExecutor", fail_pool)
+    monkeypatch.setattr(pipeline, "prepare_one", lambda data: dict(
+        device="skip", form="skip", watermark=False, parts=[]))
+    res = runner.run([PersonInput("p", images=[pipeline.ImageInput("a.png", b"x")])])
+    assert res["persons"][0]["per_image"][0]["status"]["process"] == "skipped"
+
+
+def test_multi_part_to_std_uses_batch(monkeypatch):
+    runner = Runner(prep_workers=1, api_workers=2, std_model=None)
+    runner.std_model = "vlm"
+    batches = []
+
+    def fake_batch(jobs):
+        batches.append([name for _, name in jobs])
+        return ["## 陕西省渭南市富平县\n\n单位名称：甲公司\n\n参保险种：职工基本医疗保险\n\n参保状态：正常参保\n\n本次参保日期：2024-01-01"
+                for _ in jobs]
+
+    monkeypatch.setattr(pipeline, "prepare_one", lambda data: dict(
+        device="phone", form="short", watermark=False, whole_png=b"whole", card_cut={},
+        parts=[("card1", b"c1", False, b"r1"), ("card2", b"c2", False, b"r2")]))
+    monkeypatch.setattr(runner, "_parse_std_batch", fake_batch)
+    res = runner.run([PersonInput("p", images=[pipeline.ImageInput("a.png", b"x")])])
+    assert batches == [["0_0_card1.png", "0_0_card2.png"]]
+    assert res["persons"][0]["per_image"][0]["status"]["process"] == "ok"

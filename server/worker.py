@@ -66,7 +66,7 @@ def consume(shutdown):
         return
     claimed = jobs.claim(shutdown.stopping)
     if not claimed:
-        shutdown.stopping.wait(1)
+        shutdown.stopping.wait(0.2)
         return
     try:
         result, error = supervise(*claimed, shutdown)

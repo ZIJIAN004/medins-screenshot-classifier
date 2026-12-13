@@ -41,7 +41,7 @@ class Part:
 
     def png(self, raw: bool = False) -> bytes:
         buf = io.BytesIO()
-        (self.raw if raw and self.raw is not None else self.image).save(buf, "PNG")
+        (self.raw if raw and self.raw is not None else self.image).save(buf, "PNG", compress_level=1)
         return buf.getvalue()
 
 
@@ -118,7 +118,7 @@ def without_title_bar(png: bytes) -> bytes:
     pad = max(2, round(width * .002))
     image.paste("white", (left - pad, top - pad, right + pad, bottom + pad))
     output = io.BytesIO()
-    image.save(output, "PNG")
+    image.save(output, "PNG", compress_level=1)
     return output.getvalue()
 
 

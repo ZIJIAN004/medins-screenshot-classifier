@@ -65,13 +65,13 @@ def prepare_one(data: bytes) -> dict:
         return {"error": f"无法读取图片：{e!r}"[:200]}
     wm_png = b""
     if prep.watermark:
-        buf = io.BytesIO(); watermark_image(im).save(buf, "PNG"); wm_png = buf.getvalue()
+        buf = io.BytesIO(); watermark_image(im).save(buf, "PNG", compress_level=1); wm_png = buf.getvalue()
     whole_png = b""
     if prep.whole is not None:  # short page cut into cards: kept in case the cards are not a record list
-        buf = io.BytesIO(); prep.whole.save(buf, "PNG"); whole_png = buf.getvalue()
+        buf = io.BytesIO(); prep.whole.save(buf, "PNG", compress_level=1); whole_png = buf.getvalue()
     title_png = b""
     if prep.title_bar is not None:
-        buf = io.BytesIO(); prep.title_bar.save(buf, "PNG"); title_png = buf.getvalue()
+        buf = io.BytesIO(); prep.title_bar.save(buf, "PNG", compress_level=1); title_png = buf.getvalue()
     return {"device": prep.device, "form": prep.form, "watermark": prep.watermark, "pc_page": prep.pc_page,
             "card_cut": prep.card_cut, "parts": [(p.name, p.png(), p.cut, p.png(raw=True)) for p in prep.parts], "wm_png": wm_png,
             "whole_png": whole_png, "dash_rows": prep.dash_rows, "value_dashes": prep.value_dashes,
@@ -183,15 +183,49 @@ class Runner:
             self.local.std = MinerUStandard(self.std_model)
         return self.local.std.parse(data, name)
 
+    def _parse_std_batch(self, jobs: list[tuple[bytes, str]]) -> list[str | None]:
+        if not hasattr(self.local, "std"):
+            self.local.std = MinerUStandard(self.std_model)
+        return self.local.std.parse_batch(jobs)
+
     def _submit(self, read, png, name):
         return (self.std_pool if read == self._parse_std else self.pool).submit(read, png, name)
+
+    def _submit_std_batch(self, jobs: list[tuple[bytes, str]]) -> list[cf.Future]:
+        if len(jobs) <= 1 or self.std_pool is None:
+            return [self._submit(self._parse_std, png, name) for png, name in jobs]
+        item_futs = [cf.Future() for _ in jobs]
+        batch_fut = self.std_pool.submit(self._parse_std_batch, jobs)
+
+        def resolve(done_fut):
+            try:
+                results = done_fut.result()
+            except Exception as exc:
+                for fut in item_futs:
+                    try:
+                        fut.set_exception(exc)
+                    except cf.InvalidStateError:
+                        pass
+                return
+            for i, fut in enumerate(item_futs):
+                md = results[i] if i < len(results) else None
+                try:
+                    if md is None:
+                        fut.set_exception(MinerUError(f"{jobs[i][1]}: batch item failed"))
+                    else:
+                        fut.set_result(md)
+                except cf.InvalidStateError:
+                    pass
+
+        batch_fut.add_done_callback(resolve)
+        return item_futs
 
     def _fallback(self, png, name):
         return self.fallback_pool.submit(self._parse, png, name).result()
 
     def _std_many(self, jobs):
-        """[(png, name)] -> [markdown or None], all submitted at once to the standard API pool."""
-        futs = [self._submit(self._parse_std, png, name) for png, name in jobs]
+        """[(png, name)] -> [markdown or None], batched through the standard API pool when multiple jobs."""
+        futs = self._submit_std_batch(jobs)
         out = []
         for f in futs:
             try:
@@ -213,7 +247,7 @@ class Runner:
         buffer = io.BytesIO()
         with Image.open(io.BytesIO(png)) as image:
             band = image.crop((int(image.width * .8), 0, image.width, min(image.height, max(1, int(image.width * .04)))))
-            band.resize((band.width * 2, band.height * 2), Image.Resampling.LANCZOS).save(buffer, "PNG")
+            band.resize((band.width * 2, band.height * 2), Image.Resampling.LANCZOS).save(buffer, "PNG", compress_level=1)
         reply = self._std_many([(buffer.getvalue(), f"{filename}_picker.png")])[0]
         return pc_picker(reply or ""), True
 
@@ -230,7 +264,7 @@ class Runner:
             top, bottom = hints["bounds"]
             buffer = io.BytesIO()
             with Image.open(io.BytesIO(png)) as image:
-                image.crop((0, top, image.width, bottom)).save(buffer, "PNG")
+                image.crop((0, top, image.width, bottom)).save(buffer, "PNG", compress_level=1)
             png = buffer.getvalue()
             missing = {key for index, key in enumerate(keys) if not values or not values[index]}
         else:
@@ -286,18 +320,15 @@ class Runner:
         jobs = [(pi, k) for pi, p in enumerate(persons) for k in range(len(p.images))]
         reads, wms = {}, {pi: [] for pi in range(len(persons))}
         reserve = int(self.api_workers > 1)
-        with cf.ProcessPoolExecutor(self.prep_workers) as prep_pool, cf.ThreadPoolExecutor(self.api_workers - reserve) as api, \
+        use_pool = len(jobs) > 1 and self.prep_workers > 1
+        prep_ctx = cf.ProcessPoolExecutor(min(self.prep_workers, len(jobs))) if use_pool else nullcontext(None)
+        with prep_ctx as prep_pool, cf.ThreadPoolExecutor(self.api_workers - reserve) as api, \
                 (cf.ThreadPoolExecutor(1) if reserve else nullcontext(api)) as fallback, \
                 cf.ThreadPoolExecutor(self.std_workers) as std, \
                 cf.ThreadPoolExecutor(self.api_workers + self.std_workers) as pages:
             self.pool, self.std_pool, self.fallback_pool = api, std, fallback
-            futs = {prep_pool.submit(prepare_one, persons[pi].images[k].data): (pi, k) for pi, k in jobs}
-            for f in cf.as_completed(futs):
-                pi, k = futs[f]
-                try:
-                    prep = f.result()
-                except Exception as e:  # worker crashed (e.g. out of memory on a huge image): only this image fails
-                    prep = {"error": f"预处理失败：{e!r}"[:200]}
+
+            def dispatch(pi, k, prep):
                 # cards cut from a whole-screen page and single-card screenshots: the Agent API drops the body of about
                 # half of them -> standard API
                 to_std = bool(self.std_model and (prep.get("whole_png") or prep.get("form") == "card"))
@@ -305,12 +336,33 @@ class Runner:
                 prep["std_parts"] = to_std
                 # those cards are cleaned with remove_watermark_full (the stroke-only removal left half a watermark and
                 # MinerU dropped the card body)
-                parts = [(name, cut, self._submit(read, png, f"{pi}_{k}_{name}.png"), raw, png)
-                         for name, png, cut, raw in prep.get("parts", [])]
+                prep_parts = prep.get("parts", [])
+                if to_std and len(prep_parts) > 1:
+                    part_futs = self._submit_std_batch([(png, f"{pi}_{k}_{name}.png") for name, png, _, _ in prep_parts])
+                else:
+                    part_futs = [self._submit(read, png, f"{pi}_{k}_{name}.png") for name, png, _, _ in prep_parts]
+                parts = [(name, cut, fut, raw, png) for (name, png, cut, raw), fut in zip(prep_parts, part_futs)]
                 if prep.get("wm_png") and len(wms[pi]) < WM_SAMPLES:
                     wms[pi].append(api.submit(self._parse, prep["wm_png"], f"{pi}_{k}_wm.png"))
                 # every image waits for its reads and runs its follow-up reads on its own thread, all images at once
                 reads[pi, k] = pages.submit(self._read, k + 1, persons[pi].images[k], prep, parts)
+
+            if prep_pool is None:
+                for pi, k in jobs:
+                    try:
+                        prep = prepare_one(persons[pi].images[k].data)
+                    except Exception as e:
+                        prep = {"error": f"预处理失败：{e!r}"[:200]}
+                    dispatch(pi, k, prep)
+            else:
+                futs = {prep_pool.submit(prepare_one, persons[pi].images[k].data): (pi, k) for pi, k in jobs}
+                for f in cf.as_completed(futs):
+                    pi, k = futs[f]
+                    try:
+                        prep = f.result()
+                    except Exception as e:  # worker crashed (e.g. out of memory on a huge image): only this image fails
+                        prep = {"error": f"预处理失败：{e!r}"[:200]}
+                    dispatch(pi, k, prep)
             prep_s = time.time() - t0
             out, done = [], 0
             for pi, person in enumerate(persons):  # person by person, in submission order
@@ -385,8 +437,11 @@ class Runner:
             for read, slot, tag in tries:
                 if not redo:
                     break
-                futs = [self._submit(read, parts[j][slot],
-                                     f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
+                if read == self._parse_std and len(redo) > 1:
+                    futs = self._submit_std_batch([(parts[j][slot], f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo])
+                else:
+                    futs = [self._submit(read, parts[j][slot],
+                                         f"{img.file}_{parts[j][0]}_{tag}.png") for j in redo]
                 still = []
                 for j, f in zip(redo, futs):
                     try:

@@ -302,10 +302,23 @@ def test_decode_and_dimension_limits(client):
     Image.new('RGB', (128, 128)).save(buffer, 'JPEG')
     assert upload(client, data=buffer.getvalue()[:-40]).status_code == 422
     buffer = io.BytesIO()
+    Image.new('RGB', (128, 128)).save(buffer, 'PNG')
+    raw_png = buffer.getvalue()
+    assert upload(client, data=raw_png[:-40]).status_code == 422
+    # Corrupt IDAT CRC while keeping pixel data decodable (verify() catches this)
+    idat = raw_png.index(b'IDAT')
+    length = int.from_bytes(raw_png[idat - 4:idat], 'big')
+    crc_pos = idat + 4 + length
+    corrupted_crc = bytearray(raw_png)
+    corrupted_crc[crc_pos] ^= 0xFF
+    assert upload(client, data=bytes(corrupted_crc)).status_code == 422
+    buffer = io.BytesIO()
     Image.new('L', (32769, 1)).save(buffer, 'PNG')
     assert upload(client, data=buffer.getvalue()).status_code == 413
     with jobs.database() as db:
         assert not db.execute('SELECT * FROM jobs').fetchall()
+        indexes = {row['name'] for row in db.execute("PRAGMA index_list('images')")}
+        assert 'idx_images_task_id' in indexes
 
 
 @pytest.mark.parametrize('legacy', [True, False])
