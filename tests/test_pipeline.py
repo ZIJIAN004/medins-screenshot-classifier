@@ -460,6 +460,18 @@ def test_app_home_page_identity_conflict_detected_without_voting(tmp_path):
     assert "identity_conflict" not in same_entry["status"]["flags"]
     assert same_entry["status"]["needs_review"] is False
 
+    # Fallback: when batch has no watermark and no PC page, app_home identity fills empty voted identity
+    fb_entry = {
+        **home_entry,
+        "status": {"page": "ok", "message": "", "detail": "", "process": "ok", "flags": []},
+        "identity": {"name": "罗*斐", "phone": "", "id_last4": "9026"},
+        "_id_shown": "410***********9026",
+    }
+    out_fb = Runner()._person(PersonInput("p"), dict(EMPTY_ID), [], [fb_entry])
+    assert out_fb["identity"]["name"] == "罗*斐" and out_fb["identity"]["id_last4"] == "9026"
+    assert fb_entry["identity"]["name"] == "罗*斐"
+    assert "identity_conflict" not in fb_entry["status"]["flags"]
+
 
 def test_multi_part_to_std_uses_batch(monkeypatch):
     runner = Runner(prep_workers=1, api_workers=2, std_model=None)

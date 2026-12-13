@@ -678,6 +678,16 @@ class Runner:
             shown = e.pop("_id_shown")
             ballots.append({"personal_info": [{**r, "身份证号": shown} if shown and r.get("身份证号") else r for r in rows]})
         voted, votes = person_vote(wm, ballots)
+        if not voted.get("name") or not voted.get("id_last4"):
+            fb_ballots = [{"personal_info": [{
+                "参保人员姓名": (e.get("identity") or {}).get("name", ""),
+                "身份证号": (e.get("identity") or {}).get("id_last4", ""),
+            }]} for e in pages if any((e.get("identity") or {}).values())]
+            if fb_ballots:
+                fb_voted, fb_votes = person_vote(dict(EMPTY_ID), fb_ballots)
+                for k in ("name", "id_last4"):
+                    if not voted.get(k) and fb_voted.get(k):
+                        voted[k], votes[k] = fb_voted[k], fb_votes[k]
         for e, v in zip(pages, views):
             apply_vote(v, voted)
             page_ident = e.get("identity") or {}
