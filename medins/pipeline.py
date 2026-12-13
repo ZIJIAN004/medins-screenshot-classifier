@@ -500,8 +500,10 @@ class Runner:
             parts = [("card1", False, parts[0][2], raw, cleaned)]
             cut = prep["card_cut"]
             if cut.get("top") or cut.get("bottom"):
-                mds = [self._std_many([(cleaned, f"{img.file}_card1.png")])[0] or ""]
-                failed = int(not mds[0].strip())
+                retried = self._std_many([(cleaned, f"{img.file}_card1.png")])[0] or ""
+                if retried.strip():
+                    mds = [retried]
+                    failed = 0
                 prep = {**prep, "std_parts": True, "card_cut": dict(cut, top_sent=False, bottom_sent=False, pieces=1)}
                 used_std = True
         is_cards = prep["device"] == "phone" and (prep["form"] in ("long", "card") or bool(prep.get("whole_png")) or single_list)
@@ -613,7 +615,36 @@ class Runner:
             view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes", "amount_retry", "pc_region")})
             if as_cards:
                 view.form = "card"  # record-list cards, read like the cards of a long screenshot
-            info = extract("\n\n".join(mds), view, wm)
+            if len(mds) > 1 and view.form in ("long", "card"):
+                # Parse each cut card independently so missing fields on card A never merge with card B
+                cut = view.card_cut or {}
+                card_view = SimpleNamespace(**{**vars(view), "card_cut": {}})
+                per_card = [extract(md, card_view, wm) for md in mds if md.strip()]
+                rows = [r for ci in per_card for t in ci["tables"] for r in t["rows"]]
+                raw = [r for ci in per_card for r in ci["raw"]]
+                cflags = set()
+                for ci in per_card:
+                    cflags.update(ci["status"]["flags"])
+                if cut.get("top") or cut.get("bottom"):
+                    cflags.add("card_cut")
+                    if raw and len(raw) == cut.get("pieces"):
+                        if cut.get("top_sent"):
+                            raw[0]["_截断"] = True
+                        if cut.get("bottom_sent"):
+                            raw[-1]["_截断"] = True
+                tables = ([{"name": "personal_info",
+                            "title": MAPPING["page_types"]["app_record_list"]["title"],
+                            "headers": HEADERS, "rows": rows}] if rows else [])
+                c_ident = {"name": "", "id_last4": "", "id": ""}
+                for ci in per_card:
+                    for k in c_ident:
+                        c_ident[k] = c_ident[k] or ci["identity"].get(k, "")
+                page_st = "ok" if rows else ("no_record" if any(ci["status"]["page"] == "no_record" for ci in per_card) else "ok")
+                info = {"page_type": "app_record_list",
+                        "status": {"page": page_st, "message": "", "detail": "", "flags": sorted(cflags)},
+                        "identity": c_ident, "tables": tables, "raw": raw}
+            else:
+                info = extract("\n\n".join(mds), view, wm)
         except Exception as e:  # a parser bug on one page must not stop the whole job
             entry.update(source=source, status={"page": "", "message": "", "detail": f"解析出错：{e!r}"[:200],
                                                 "process": "error", "flags": []},

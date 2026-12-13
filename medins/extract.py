@@ -80,7 +80,7 @@ def detect_page(md: str, prep) -> str:
             return "pc_home"
         if re.search(r"个人(基本|帐户|账户|参保)信息", t):
             return "pc_insured_info"
-    if "查询失败" in t:
+    if "查询失败" in t and ("查询失败原因" in t or not any(k in t for k in ("参保记录详情", "医保钱包", "国家医保服务平台", "查看详情"))):
         return "app_query_failed"
     if prep.form in ("long", "card"):
         return "app_record_list"
@@ -313,7 +313,9 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
             row = normalize_row(row)
             if any(row.values()):
                 rows.append(row)
-        if NO_RECORD.search(t) and not rows:
+        substantive = any(v for r in rows for k, v in r.items() if k not in ("参保地", "参保险种"))
+        if NO_RECORD.search(t) and not substantive:
+            rows = []
             status["page"] = "no_record"
         if not page_type and not rows:
             status["page"] = "not_data_page"
@@ -339,6 +341,11 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
 PHONE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 LAST4 = re.compile(r"(?<![\d*])(\d{3}[\dXx])(?![\dXx])")
 HANZI = re.compile(r"[一-龥]{2,4}")
+WM_NOISE = frozenset({
+    "医保服务", "医疗保障", "国家医保", "参保查询", "参保记录", "参保信息", "电子凭证", "医保钱包",
+    "查询失败", "正常参保", "暂停参保", "个人账户", "职工医保", "城乡居民", "单位名称", "参保险种",
+    "参保状态", "参保时间", "查看详情", "服务平台", "基本信息", "账户余额", "缴费基数", "缴费记录",
+})
 
 
 def vote_watermark(mds: list[str]) -> dict:
@@ -350,7 +357,7 @@ def vote_watermark(mds: list[str]) -> dict:
         phones.update(PHONE.findall(text))
         no_phone = PHONE.sub(" ", text)
         last4.update(x.upper() for x in LAST4.findall(no_phone))
-        names.update(HANZI.findall(no_phone))
+        names.update(w for w in HANZI.findall(no_phone) if w not in WM_NOISE)
     top = lambda c: c.most_common(1)[0][0] if c and c.most_common(1)[0][1] >= 2 else ""
     return {"name": top(names), "phone": top(phones), "id_last4": top(last4)}
 

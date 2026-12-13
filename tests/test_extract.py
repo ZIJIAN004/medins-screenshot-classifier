@@ -196,3 +196,24 @@ def test_insurance_query_empty_conv_keeps_pixel_dashes():
     prep = SimpleNamespace(device="phone", form="short", pc_page="", card_cut={}, value_dashes={"left": "—", "right": "--"})
     r = row_of(extract(md, prep))
     assert (r["参保地"], r["医保账户余额"], r["缴费基数"]) == ("示例区", "—", "--")
+
+
+def test_no_record_with_region_picker_is_not_fake_row():
+    md = "## 参保查询 太仓市\n\n暂无数据\n"
+    info = extract(md, PHONE)
+    assert info["status"]["page"] == "no_record"
+    assert info["tables"] == []
+
+
+def test_detail_page_with_query_failed_footer_stays_detail():
+    md = ("## 参保记录详情\n\n参保地 苏州市\n\n单位名称 甲公司\n\n险种类型 职工基本医疗保险\n\n"
+          "参保状态 正常参保\n\n本次参保日期 2024-01-01\n\n如遇查询失败请稍后重试\n")
+    info = extract(md, PHONE)
+    assert info["page_type"] == "app_record_detail"
+    assert info["status"]["page"] == "ok"
+    assert row_of(info)["参保单位名称"] == "甲公司"
+
+
+def test_watermark_vote_ignores_business_noise():
+    from medins.extract import vote_watermark
+    assert vote_watermark(["医保服务 医保服务 参保查询 参保查询"])["name"] == ""

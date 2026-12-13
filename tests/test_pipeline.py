@@ -339,6 +339,42 @@ def test_masked_only_name_votes_and_dropped_star_does_not_conflict():
     assert "identity_conflict" not in dropped[0]["status"]["flags"]
 
 
+def test_split_cards_never_merge_across_card_boundaries():
+    runner = Runner(std_model=None)
+    entry = {"image_index": 1, "image": "cards.png"}
+    prep = dict(device="phone", form="long", pc_page="", card_cut={}, dash_rows=None, value_dashes=None)
+    state = {
+        "mds": [
+            "## 江苏省苏州市\n\n单位名称 甲公司\n\n参保险种 职工基本医疗保险",
+            "参保状态 正常参保\n\n本次参保日期 2024-03-01",
+        ],
+        "prep": prep, "parts": [], "source": {"device": "phone", "form": "long", "page_type": "", "watermark": False, "parts": 2},
+        "as_cards": True, "failed": 0, "used_std": False,
+    }
+    res = runner._finish(entry, state, dict(EMPTY_ID))
+    assert len(res["tables"][0]["rows"]) == 2
+    assert res["status"]["needs_review"] is True
+    assert any(a["code"] == "missing_required_fields" for a in res["status"]["anomalies"])
+
+
+def test_single_card_retry_failure_preserves_first_read(single_screen):
+    title = "陕西省渭南市富平县"
+    body = "单位名称：示例学校\n\n参保险种：城乡居民基本医疗保险\n\n参保状态：暂停参保\n\n本次参保日期：2009-12-01"
+    prep = dict(single_screen)
+    prep["card_cut"] = dict(prep["card_cut"], bottom=True, bottom_sent=True)
+    runner = Runner(std_model=None)
+    runner.std_model = "vlm"
+    runner._std_many = lambda jobs: [None for _ in jobs]
+    first = Future()
+    first.set_result("参保记录查询\n\n" + title + "\n\n" + body)
+    name, cleaned, cut, raw = prep["parts"][0]
+    entry, state = runner._read(1, SimpleNamespace(file="test"), prep, [(name, cut, first, raw, cleaned)])
+    assert state is not None
+    res = runner._finish(entry, state, dict(EMPTY_ID))
+    assert res["status"]["process"] == "ok"
+    assert res["tables"][0]["rows"][0][9] == "示例学校"
+
+
 def test_multi_part_to_std_uses_batch(monkeypatch):
     runner = Runner(prep_workers=1, api_workers=2, std_model=None)
     runner.std_model = "vlm"
