@@ -168,19 +168,25 @@ def score(gt_dir: Path, result: Path) -> tuple[dict, list]:
         for k in KEYS:
             gv = norm(g_ident.get(k, ""))
             pv = norm(p_ident.get(k, ""))
+            col = f"identity.{k}"
             if not gv:
                 continue
             if not pv:
                 if pt in ("app_home", "app_medical_code", "pc_insured_info") and k in ("name", "id_last4"):
+                    fields.add(col, gv, "")
+                    T["fields"].add(col, gv, "")
                     exact = False
-                    errors.append({"image": img, "item": f"identity.{k}", "gt": gv, "pred": pv})
+                    errors.append({"image": img, "item": col, "gt": gv, "pred": pv})
                 continue
-            if pv != gv:
-                if (k == "name" and "*" in pv.replace("＊", "*") and "*" not in gv.replace("＊", "*")
-                        and fill_masked(pv, gv) is not None):
-                    continue
+            matched = pv == gv or (
+                k == "name" and "*" in pv.replace("＊", "*") and "*" not in gv.replace("＊", "*")
+                and fill_masked(pv, gv) is not None
+            )
+            fields.add(col, gv, gv if matched else pv)
+            T["fields"].add(col, gv, gv if matched else pv)
+            if not matched:
                 exact = False
-                errors.append({"image": img, "item": f"identity.{k}", "gt": gv, "pred": pv})
+                errors.append({"image": img, "item": col, "gt": gv, "pred": pv})
         page["exact"] += exact; T["exact"] += exact
 
     review_anomalies = Counter()
