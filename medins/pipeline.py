@@ -24,6 +24,7 @@ import re
 import threading
 import time
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -185,6 +186,9 @@ class Runner:
     def _submit(self, read, png, name):
         return (self.std_pool if read == self._parse_std else self.pool).submit(read, png, name)
 
+    def _fallback(self, png, name):
+        return self.fallback_pool.submit(self._parse, png, name).result()
+
     def _std_many(self, jobs):
         """[(png, name)] -> [markdown or None], all submitted at once to the standard API pool."""
         futs = [self._submit(self._parse_std, png, name) for png, name in jobs]
@@ -281,10 +285,12 @@ class Runner:
         t0 = time.time()
         jobs = [(pi, k) for pi, p in enumerate(persons) for k in range(len(p.images))]
         reads, wms = {}, {pi: [] for pi in range(len(persons))}
-        with cf.ProcessPoolExecutor(self.prep_workers) as prep_pool, cf.ThreadPoolExecutor(self.api_workers) as api, \
+        reserve = int(self.api_workers > 1)
+        with cf.ProcessPoolExecutor(self.prep_workers) as prep_pool, cf.ThreadPoolExecutor(self.api_workers - reserve) as api, \
+                (cf.ThreadPoolExecutor(1) if reserve else nullcontext(api)) as fallback, \
                 cf.ThreadPoolExecutor(self.std_workers) as std, \
                 cf.ThreadPoolExecutor(self.api_workers + self.std_workers) as pages:
-            self.pool, self.std_pool = api, std
+            self.pool, self.std_pool, self.fallback_pool = api, std, fallback
             futs = {prep_pool.submit(prepare_one, persons[pi].images[k].data): (pi, k) for pi, k in jobs}
             for f in cf.as_completed(futs):
                 pi, k = futs[f]
@@ -419,7 +425,7 @@ class Runner:
         if prep.get("whole_png") and not as_cards:
             # the cards are another page (query failed, 医保码 ...) or none came back: OCR the whole page
             try:
-                mds, failed, errors = [self._parse(prep["whole_png"], f"{img.file}_page.png")], 0, []
+                mds, failed, errors = [self._fallback(prep["whole_png"], f"{img.file}_page.png")], 0, []
                 failed = int(not mds[0].strip())
             except Exception as e:
                 mds, failed, errors = [], 1, [repr(e)[:200]]
@@ -447,7 +453,7 @@ class Runner:
             if (detect_page(joined, SimpleNamespace(**prep)) in ("app_insurance_query", "app_query_failed")
                     and not region_after_title(clean_md(joined), "参保查询")):
                 try:
-                    mds = [self._parse(prep["title_png"], f"{img.file}_title.png")] + mds
+                    mds = [self._fallback(prep["title_png"], f"{img.file}_title.png")] + mds
                 except Exception as e:
                     errors.append(repr(e)[:200])
         if self.keep_markdown:

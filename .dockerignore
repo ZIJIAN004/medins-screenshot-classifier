@@ -1,0 +1,6 @@
+*
+!requirements*.txt
+!medins/
+!server/
+!schema/
+**/__pycache__/

@@ -1,0 +1,58 @@
+x-runtime: &runtime
+  image: medins-screenshot-classifier:local
+  restart: unless-stopped
+  init: true
+  volumes:
+    - jobs:/data
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  api:
+    <<: *runtime
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-python:3.13.13-slim}
+    mem_limit: ${API_MEMORY:-3g}
+    cpus: ${API_CPUS:-1.5}
+    tmpfs:
+      - /tmp:size=512m,mode=1777,noexec,nosuid,nodev
+    command: [python, -m, uvicorn, server.main:app, --host, 0.0.0.0, --port, '8000', --limit-concurrency, '${API_CONCURRENCY:-4}', --no-access-log]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    ports:
+      - '127.0.0.1:38471:8000'
+    environment:
+      MEDINS_API_KEY: ${MEDINS_API_KEY:?Set MEDINS_API_KEY}
+      MEDINS_CLIENT_HASHES: ${MEDINS_CLIENT_HASHES:-}
+  worker:
+    <<: *runtime
+    pull_policy: never
+    mem_limit: ${WORKER_MEMORY:-4g}
+    cpus: ${WORKER_CPUS:-2}
+    stop_grace_period: ${WORKER_STOP_GRACE:-90s}
+    healthcheck:
+      test: [CMD, python, -c, 'from server.jobs import healthy; exit(not healthy())']
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    environment:
+      MINERU_TOKEN: ${MINERU_TOKEN:?Set MINERU_TOKEN}
+      TASK_WORKERS: ${TASK_WORKERS:-1}
+      PREP_WORKERS: ${PREP_WORKERS:-2}
+      AGENT_WORKERS: ${AGENT_WORKERS:-8}
+      STD_WORKERS: ${STD_WORKERS:-4}
+      JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-2}
+      JOB_TIMEOUT_SECONDS: ${JOB_TIMEOUT_SECONDS:-900}
+      WORKER_GRACE_SECONDS: ${WORKER_GRACE_SECONDS:-60}
+      IMAGE_RETENTION_SECONDS: ${IMAGE_RETENTION_SECONDS:-3600}
+      RESULT_RETENTION_SECONDS: ${RESULT_RETENTION_SECONDS:-14400}
+
+volumes:
+  jobs:

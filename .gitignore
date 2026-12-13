@@ -4,3 +4,7 @@
 *.webp
 *.bmp
 __pycache__/
+.env
+.venv/
+*.sqlite3*
+.pytest_cache/

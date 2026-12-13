@@ -1,14 +1,39 @@
 """Per-person identity voting in the pipeline (fictional data, no MinerU calls)."""
 import io
+import threading
 from concurrent.futures import Future
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
+from medins import pipeline
 from medins.extract import HEADERS
 from medins.pipeline import EMPTY_ID, PersonInput, Runner, card_title, prepare_one
 from medins.preprocess import without_title_bar
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+def test_whole_and_title_fallback_budget(monkeypatch, workers):
+    runner = Runner(api_workers=workers, std_model=None, keep_markdown=True)
+    calls = []
+
+    def parse(data, name):
+        calls.append((data, threading.get_ident()))
+        return {b'card': '', b'whole': '参保查询', b'title': '示例市'}[data]
+
+    monkeypatch.setattr(pipeline.cf, 'ProcessPoolExecutor', pipeline.cf.ThreadPoolExecutor)
+    monkeypatch.setattr(pipeline, 'prepare_one', lambda data: dict(
+        device='phone', form='short', watermark=False, whole_png=b'whole', title_png=b'title',
+        parts=[('card', b'card', False, b'raw')]))
+    monkeypatch.setattr(pipeline, 'detect_page', lambda *args: 'app_insurance_query')
+    monkeypatch.setattr(runner, '_parse', parse)
+    person = PersonInput('test', images=[pipeline.ImageInput('screen', b'input')])
+    result = runner.run([person])
+    assert [data for data, thread in calls] == [b'card', b'whole', b'title']
+    assert len({thread for data, thread in calls}) == workers
+    assert calls[1][1] == calls[2][1]
+    assert result['persons'][0]['per_image'][0]['markdown'] == ['示例市', '参保查询']
 
 
 def card_png(bars):

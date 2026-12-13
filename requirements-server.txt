@@ -1,0 +1,15 @@
+-r requirements.txt
+fastapi==0.136.1
+uvicorn==0.46.0
+python-multipart==0.0.28
+starlette==1.0.0
+pydantic==2.13.2
+pydantic-core==2.46.2
+typing-extensions==4.16.0
+typing-inspection==0.4.2
+annotated-doc==0.0.4
+annotated-types==0.7.0
+click==8.3.2
+h11==0.16.0
+anyio==4.13.0
+colorama==0.4.6; sys_platform == 'win32'

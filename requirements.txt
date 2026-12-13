@@ -1,3 +1,8 @@
-pillow
-numpy
-scipy
+pillow==12.3.0
+numpy==2.4.4
+scipy==1.18.0
+requests==2.33.1
+charset-normalizer==3.4.7
+idna==3.11
+urllib3==2.6.3
+certifi==2026.2.25
