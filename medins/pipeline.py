@@ -504,7 +504,7 @@ class Runner:
                 if retried.strip():
                     mds = [retried]
                     failed = 0
-                prep = {**prep, "std_parts": True, "card_cut": dict(cut, top_sent=False, bottom_sent=False, pieces=1)}
+                    prep = {**prep, "std_parts": True, "card_cut": dict(cut, top_sent=False, bottom_sent=False, pieces=1)}
                 used_std = True
         is_cards = prep["device"] == "phone" and (prep["form"] in ("long", "card") or bool(prep.get("whole_png")) or single_list)
         if is_cards:
@@ -612,7 +612,7 @@ class Runner:
         mds, prep, parts, source = state["mds"], state["prep"], state["parts"], state["source"]
         as_cards, failed, used_std = state["as_cards"], state["failed"], state["used_std"]
         try:
-            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes", "amount_retry", "pc_region")})
+            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "watermark", "card_cut", "dash_rows", "value_dashes", "amount_retry", "pc_region")})
             if as_cards:
                 view.form = "card"  # record-list cards, read like the cards of a long screenshot
             if len(mds) > 1 and view.form in ("long", "card"):

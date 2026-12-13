@@ -185,6 +185,16 @@ def test_strip_watermark_keeps_real_company_digits():
     assert entry["status"]["needs_review"] is True
     assert any(a["code"] == "watermark_digits_stripped" for a in entry["status"]["anomalies"])
 
+    # P0-3: watermark name inside a real company name is NOT deleted; standalone watermark name IS deleted
+    wm_pingan = {"name": "平安", "phone": "13812345678", "id_last4": "2319"}
+    assert strip_watermark("参保单位名称", "平安科技有限公司", wm_pingan) == "平安科技有限公司"
+    assert strip_watermark("参保单位名称", "示例科技有限公司 平安", wm_pingan) == "示例科技有限公司"
+
+    # P1: screenshot without watermark (watermark=False) must not trigger watermark stripping or review
+    no_wm_prep = SimpleNamespace(device="phone", form="short", pc_page="", watermark=False)
+    info_no_wm = extract(md, no_wm_prep, wm)
+    assert "watermark_digits_stripped" not in info_no_wm["status"]["flags"]
+
 
 def test_home_balance_ignores_html_attributes():
     md = HOME_HEAD + '医保钱包额度 10.00\n职工医保个人账户余额\n<table><tr><td colspan="2">20.00</td></tr></table>\n'

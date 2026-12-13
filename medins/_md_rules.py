@@ -220,7 +220,8 @@ def strip_watermark(col, v, wm, flags=None):
     if wm and any(wm.values()) and col in HAN_COLS:
         wm_name = wm.get("name", "")
         if len(wm_name) >= 2:
-            v = v.replace(wm_name, "")
+            # Only strip watermark name when separated by whitespace/digits/boundaries, never inside words like 平安科技有限公司
+            v = re.sub(rf"(?:^|(?<=[\s\d])){re.escape(wm_name)}(?=$|[\s\d])", "", v)
         wm_nums = [s.upper() for s in (wm.get("phone", ""), wm.get("id_last4", "")) if s]
         if wm_nums:
             before_digits = v

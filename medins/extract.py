@@ -80,10 +80,10 @@ def detect_page(md: str, prep) -> str:
             return "pc_home"
         if re.search(r"个人(基本|帐户|账户|参保)信息", t):
             return "pc_insured_info"
-    if "查询失败" in t and ("查询失败原因" in t or not any(k in t for k in ("参保记录详情", "医保钱包", "国家医保服务平台", "查看详情"))):
-        return "app_query_failed"
     if prep.form in ("long", "card"):
         return "app_record_list"
+    if "查询失败" in t and ("查询失败原因" in t or not any(k in t for k in ("参保记录详情", "医保钱包", "国家医保服务平台", "查看详情"))):
+        return "app_query_failed"
     # home first: its menu also lists "参保记录查询"
     if "医保钱包" in t or "国家医保服务平台" in t:
         return "app_home"
@@ -258,7 +258,8 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
         texts = [re.sub(r"^[QＱ@◎⊙]\s*(?=[一-龥])", "", l) for l in lines(md)]  # refresh icon read as "Q"
         raw = [{l: l for l in texts if re.search(r"获取信息失败|重新获取", l)}]
     else:
-        converted = rules.convert(md, wm)
+        page_wm = wm if getattr(prep, "watermark", True) else None
+        converted = rules.convert(md, page_wm)
         conv = converted["personal_info"]
         status["flags"].extend(converted.get("flags", []))
         for r in conv:  # identity shown on the page body (PC info table, 医保码 card)

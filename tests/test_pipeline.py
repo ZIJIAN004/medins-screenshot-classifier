@@ -375,6 +375,23 @@ def test_single_card_retry_failure_preserves_first_read(single_screen):
     assert res["tables"][0]["rows"][0][9] == "示例学校"
 
 
+def test_split_card_with_query_failed_text_is_not_dropped():
+    runner = Runner(std_model=None)
+    entry = {"image_index": 1, "image": "cards.png"}
+    prep = dict(device="phone", form="card", pc_page="", watermark=False, card_cut={}, dash_rows=None, value_dashes=None)
+    state = {
+        "mds": [
+            "## 江苏省苏州市\n\n单位名称 甲公司\n\n参保险种 职工基本医疗保险\n\n参保状态 正常参保\n\n本次参保日期 2024-01-01",
+            "## 江苏省苏州市\n\n单位名称 乙公司\n\n参保险种 职工基本医疗保险\n\n参保状态 正常参保\n\n本次参保日期 2024-03-01\n\n查询失败，请重试",
+        ],
+        "prep": prep, "parts": [], "source": {"device": "phone", "form": "card", "page_type": "", "watermark": False, "parts": 2},
+        "as_cards": True, "failed": 0, "used_std": False,
+    }
+    res = runner._finish(entry, state, dict(EMPTY_ID))
+    assert len(res["tables"][0]["rows"]) == 2
+    assert res["tables"][0]["rows"][1][9] == "乙公司"
+
+
 def test_multi_part_to_std_uses_batch(monkeypatch):
     runner = Runner(prep_workers=1, api_workers=2, std_model=None)
     runner.std_model = "vlm"
