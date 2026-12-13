@@ -50,7 +50,7 @@ def fill_masked(shown: str, voted: str) -> str | None:
             return shown
         if len(s_clean) == len(voted):
             visible = [(a, b) for a, b in zip(s_clean, voted) if a != "*" and b != "*"]
-            if visible and sum(a != b for a, b in visible) <= (1 if len(visible) >= 3 else 0):
+            if visible and sum(a != b for a, b in visible) * 2 < len(visible):
                 return shown
         return None
     if len(shown_norm) != len(voted):
@@ -58,11 +58,8 @@ def fill_masked(shown: str, voted: str) -> str | None:
             return shown
         return None
     visible = [(a, b) for a, b in zip(shown_norm, voted) if a != "*"]
-    if visible:
-        mismatches = sum(a != b for a, b in visible)
-        max_err = 1 if len(shown_norm) >= 3 and len(visible) >= 2 else 0
-        if mismatches > max_err:
-            return None
+    if visible and sum(a != b for a, b in visible) * 2 >= len(visible):
+        return None
     return "".join(a if a in ("*", "＊") else b for a, b in zip(shown, voted))
 
 
