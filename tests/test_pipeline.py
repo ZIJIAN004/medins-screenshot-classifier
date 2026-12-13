@@ -307,3 +307,176 @@ def test_multi_part_to_std_uses_batch(monkeypatch):
     res = runner.run([PersonInput("p", images=[pipeline.ImageInput("a.png", b"x")])])
     assert batches == [["0_0_card1.png", "0_0_card2.png"]]
     assert res["persons"][0]["per_image"][0]["status"]["process"] == "ok"
+    assert res["persons"][0]["per_image"][0]["status"]["needs_review"] is False
+    assert res["persons"][0]["per_image"][0]["status"]["anomalies"] == []
+    assert res["summary"]["needs_review"] == 0
+
+
+def test_review_anomalies_and_boundaries(monkeypatch):
+    runner = Runner(prep_workers=1, api_workers=2, std_model=None)
+
+    def make_fut(val=None, exc=None):
+        f = Future()
+        if exc is not None:
+            f.set_exception(exc)
+        else:
+            f.set_result(val)
+        return f
+
+    # 1. skipped -> needs_review
+    e_skip, st = runner._read(1, SimpleNamespace(file="skip.png"),
+                              dict(device="skip", form="skip", watermark=False), [])
+    assert st is None
+    assert e_skip["status"]["needs_review"] is True
+    assert [a["code"] for a in e_skip["status"]["anomalies"]] == ["skipped"]
+
+    # 2. unreadable -> needs_review
+    e_unr, st = runner._read(2, SimpleNamespace(file="bad.png"), {"error": "无法读取图片：OSError()"}, [])
+    assert st is None
+    assert e_unr["status"]["needs_review"] is True
+    assert [a["code"] for a in e_unr["status"]["anomalies"]] == ["unreadable"]
+    assert "无法读取图片" in e_unr["status"]["anomalies"][0]["message"]
+
+    # 3. ocr_failed -> needs_review
+    e_ocr, st = runner._read(3, SimpleNamespace(file="fail.png"),
+                             dict(device="phone", form="short", watermark=False, card_cut={}),
+                             [("page", False, make_fut(exc=RuntimeError("timeout")), b"", b"")])
+    assert st is None
+    assert e_ocr["status"]["needs_review"] is True
+    assert [a["code"] for a in e_ocr["status"]["anomalies"]] == ["ocr_failed"]
+    assert "timeout" in e_ocr["status"]["anomalies"][0]["message"]
+
+    # 4. partial_ocr -> needs_review with part count preserved after _person
+    good_card = "## 陕西省渭南市富平县\n\n单位名称：示例学校\n\n参保险种：城乡居民基本医疗保险\n\n参保状态：暂停参保\n\n本次参保日期：2009-12-01"
+    e_part, st_part = runner._read(4, SimpleNamespace(file="part.png"),
+                                   dict(device="phone", form="long", watermark=False, card_cut={}),
+                                   [("card1", False, make_fut(good_card), b"", b""),
+                                    ("card2", False, make_fut(exc=RuntimeError("err")), b"", b"")])
+    e_part = runner._finish(e_part, st_part, dict(EMPTY_ID))
+    assert e_part["status"]["process"] == "partial"
+    assert e_part["status"]["needs_review"] is True
+    assert [a["code"] for a in e_part["status"]["anomalies"]] == ["partial_ocr"]
+    assert "1/2" in e_part["status"]["anomalies"][0]["message"]
+
+    # 5. unclassified -> needs_review
+    e_unc, st_unc = runner._read(5, SimpleNamespace(file="other.png"),
+                                 dict(device="phone", form="other", watermark=False, card_cut={}),
+                                 [("page", False, make_fut("随便什么无关截图内容"), b"", b"")])
+    e_unc = runner._finish(e_unc, st_unc, dict(EMPTY_ID))
+    assert e_unc["status"]["process"] == "unclassified"
+    assert e_unc["status"]["needs_review"] is True
+    assert [a["code"] for a in e_unc["status"]["anomalies"]] == ["unclassified"]
+
+    # 6. missing_required_fields on app_record_list (non-truncated)
+    incomplete_card = "## 陕西省渭南市富平县\n\n参保险种：城乡居民基本医疗保险\n\n参保状态：暂停参保"
+    e_miss, st_miss = runner._read(6, SimpleNamespace(file="miss.png"),
+                                   dict(device="phone", form="card", watermark=False, card_cut={}),
+                                   [("card1", False, make_fut(incomplete_card), b"", b"")])
+    e_miss = runner._finish(e_miss, st_miss, dict(EMPTY_ID))
+    assert e_miss["status"]["process"] == "ok"
+    assert e_miss["status"]["needs_review"] is True
+    assert [a["code"] for a in e_miss["status"]["anomalies"]] == ["missing_required_fields"]
+    assert "参保单位名称" in e_miss["status"]["anomalies"][0]["message"]
+    assert "参保时间" in e_miss["status"]["anomalies"][0]["message"]
+
+    # 7. query_failed / fetch_failed / no_record -> NOT needs_review
+    e_qf, st_qf = runner._read(7, SimpleNamespace(file="qf.png"),
+                               dict(device="phone", form="short", watermark=False, card_cut={}),
+                               [("page", False, make_fut("参保查询 示例市\n查询失败\n查询失败原因：未查询到"), b"", b"")])
+    e_qf = runner._finish(e_qf, st_qf, dict(EMPTY_ID))
+    assert e_qf["status"]["page"] == "query_failed"
+    assert e_qf["status"]["needs_review"] is False
+    assert e_qf["status"]["anomalies"] == []
+
+    e_nr, st_nr = runner._read(8, SimpleNamespace(file="nr.png"),
+                               dict(device="phone", form="short", watermark=False, card_cut={}),
+                               [("page", False, make_fut("参保记录查询\n暂无数据"), b"", b"")])
+    e_nr = runner._finish(e_nr, st_nr, dict(EMPTY_ID))
+    assert e_nr["status"]["page"] == "no_record"
+    assert e_nr["status"]["needs_review"] is False
+    assert e_nr["status"]["anomalies"] == []
+
+    e_ff, st_ff = runner._read(8, SimpleNamespace(file="ff.png"),
+                               dict(device="pc", form="pc", pc_page="home", watermark=False, card_cut={}),
+                               [("page", False, make_fut("获取信息失败\n点击重新获取"), b"", b"")])
+    e_ff = runner._finish(e_ff, st_ff, dict(EMPTY_ID))
+    assert e_ff["status"]["page"] == "fetch_failed"
+    assert e_ff["status"]["needs_review"] is False
+    assert e_ff["status"]["anomalies"] == []
+
+    # 8. card_cut / section_cut with complete fields -> NOT needs_review (flag only)
+    e_cut, st_cut = runner._read(9, SimpleNamespace(file="cut.png"),
+                                 dict(device="phone", form="long", watermark=False,
+                                      card_cut={"top": True, "bottom": False, "top_sent": False, "bottom_sent": False, "pieces": 1}),
+                                 [("card1", False, make_fut(good_card), b"", b"")])
+    e_cut = runner._finish(e_cut, st_cut, dict(EMPTY_ID))
+    assert "card_cut" in e_cut["status"]["flags"]
+    assert e_cut["status"]["needs_review"] is False
+    assert e_cut["status"]["anomalies"] == []
+
+    e_scut, st_scut = runner._read(9, SimpleNamespace(file="scut.png"),
+                                   dict(device="pc", form="pc", pc_page="info", watermark=False, card_cut={}),
+                                   [("section1_cut", True, make_fut("<table><tr><td>参保状态</td><td>正常参保</td></tr></table>"), b"", b"")])
+    e_scut = runner._finish(e_scut, st_scut, dict(EMPTY_ID))
+    assert "section_cut" in e_scut["status"]["flags"]
+    assert e_scut["status"]["needs_review"] is False
+    assert e_scut["status"]["anomalies"] == []
+
+    # 8b. app_record_detail missing fields & app_record_list empty tables -> missing_required_fields
+    e_det, st_det = runner._read(9, SimpleNamespace(file="det.png"),
+                                 dict(device="phone", form="short", watermark=False, card_cut={}),
+                                 [("page", False, make_fut("参保记录详情\n参保地：示例市\n单位名称：示例公司"), b"", b"")])
+    e_det = runner._finish(e_det, st_det, dict(EMPTY_ID))
+    assert e_det["status"]["needs_review"] is True
+    assert [a["code"] for a in e_det["status"]["anomalies"]] == ["missing_required_fields"]
+    assert "参保身份" in e_det["status"]["anomalies"][0]["message"]
+
+    e_empty_list = {
+        "source": {"page_type": "app_record_list"},
+        "status": {"page": "ok", "message": "", "detail": "", "process": "ok", "flags": []},
+        "tables": [],
+        "raw": [],
+    }
+    pipeline.annotate_review(e_empty_list)
+    assert e_empty_list["status"]["needs_review"] is True
+    assert [a["code"] for a in e_empty_list["status"]["anomalies"]] == ["missing_required_fields"]
+
+    # 9. parse_error -> needs_review
+    monkeypatch.setattr(pipeline, "extract", lambda *a, **kw: (_ for _ in ()).throw(ValueError("boom")))
+    e_err = runner._finish({"image_index": 10, "image": "err.png"}, st_cut, dict(EMPTY_ID))
+    assert e_err["status"]["process"] == "error"
+    assert e_err["status"]["needs_review"] is True
+    assert [a["code"] for a in e_err["status"]["anomalies"]] == ["parse_error"]
+
+    # 10. identity_conflict after _person voting -> needs_review & summary count
+    p1 = page("张示例", "110***1234", "110101199001011234")
+    p2 = page("张示例", "110***1234", "110101199001011234")
+    p3 = page("李二", "110***9999", "110101199001019999")
+    out = runner._person(PersonInput("p"), dict(EMPTY_ID), [], [e_skip, e_part, e_qf, p1, p2, p3])
+    assert "identity_conflict" in p3["status"]["flags"]
+    assert p3["status"]["needs_review"] is True
+    assert [a["code"] for a in p3["status"]["anomalies"]] == ["identity_conflict"]
+    assert "1/2" in e_part["status"]["anomalies"][0]["message"]  # preserved across _person
+    assert p1["status"]["needs_review"] is False
+    assert out["summary"]["needs_review"] == 3  # e_skip, e_part, p3
+
+    # 11. value_unread -> needs_review; truncated edge row (_截断) does NOT trigger missing_required_fields
+    e_trunc = {
+        "source": {"page_type": "app_record_list"},
+        "status": {"page": "ok", "message": "", "detail": "", "process": "ok", "flags": ["card_cut"]},
+        "tables": [{"headers": HEADERS, "rows": [["" for _ in HEADERS]]}],
+        "raw": [{"_截断": True}],
+    }
+    pipeline.annotate_review(e_trunc)
+    assert e_trunc["status"]["needs_review"] is False
+    assert e_trunc["status"]["anomalies"] == []
+
+    e_unread = {
+        "source": {"page_type": "app_home"},
+        "status": {"page": "ok", "message": "", "detail": "", "process": "ok", "flags": ["value_unread"]},
+        "tables": [],
+        "raw": [],
+    }
+    pipeline.annotate_review(e_unread)
+    assert e_unread["status"]["needs_review"] is True
+    assert [a["code"] for a in e_unread["status"]["anomalies"]] == ["value_unread"]

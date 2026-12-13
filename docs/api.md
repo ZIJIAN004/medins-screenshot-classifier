@@ -49,7 +49,7 @@ curl -sS -H "X-API-Key: $OCR_KEY" "$url/$task/result"
 | `result.identity_votes` / `watermark_identity` | 身份投票统计 / 水印身份，用于核对 |
 | `result.per_image[]` | 每张原图一个对象，`image_index` 从 1 开始；`image` 是服务生成的序号文件名 |
 | `source.parts`（图内） | 分块数，不保证等于记录数；不返回独立切片 ID、坐标或每片 Markdown |
-| `status`（图内） | `process` 表示识别处理，`page` 表示截图业务状态，另有 flags、message、detail |
+| `status`（图内） | `process` 表示识别处理，`page` 表示截图业务状态，另有 `flags`、`message`、`detail`，以及统一人工复核标记 `needs_review` 与异常列表 `anomalies` |
 | `tables[]`（图内） | 标准化表。按 name 区分 personal_info / payment_info，将 headers 与每个 row 按位置配对；空字符串不是零 |
 | `raw[]`（图内） | 页面原始标签和值，按业务记录组织，并非切片数组；失败页也可能有内容 |
 | `result.summary` / `result.page_summary` | 原图状态计数 / 可读摘要，业务判断不解析摘要文字 |

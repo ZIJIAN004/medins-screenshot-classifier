@@ -39,6 +39,8 @@
 | `status.page`：页面本身 | `ok` 正常 / `fetch_failed` 网厅获取信息失败 / `query_failed` App 查询失败（原因原文填 `detail`）/ `no_record` 暂无数据 / `loading` 加载中或被遮罩 / `not_data_page` 无参保数据的页面 |
 | `status.process`：我们的处理 | `ok` / `partial` 部分区域为空 / `ocr_failed` 所有区域都没返回（原因在 `detail`）/ `unclassified` 分不出类型 / `skipped` 小图丢弃 / `unreadable` 图片打不开或预处理失败 / `error` 解析出错（只影响这一张） |
 | `status.flags`：提醒 | `id_unmasked` 证件号完整显示 / `identity_corrected` 页面上的姓名或证件号按本人投票结果改过 / `identity_conflict` 页面上的姓名或证件号和投票结果对不上（保留原样）/ `section_cut` PC 表格被截断 / `value_masked` 余额被隐藏 / `value_unread` App 首页余额读不出（只读到一个值、分不清是哪一行的，余额留空） / `card_cut` 列表页首尾卡片被截图边缘截断 |
+| `status.needs_review`：人工复核 | 布尔值；凡出现以下异常统一为 `true`，并在 `status.anomalies` 列出 `{code, message}`：`skipped`（小图跳过）、`unreadable`（无法读取/预处理失败）、`ocr_failed`（多次重试后 OCR 全失败）、`partial_ocr`（部分分块 OCR 失败）、`parse_error`（解析报错）、`unclassified`（页面类型无法识别/布局不符）、`missing_required_fields`（列表卡片或详情页补读后仍缺必填字段）、`value_unread`（首页余额无法判定）、`identity_conflict`（身份与同人投票冲突）。页面本身失败（`query_failed` / `fetch_failed` / `no_record`）与边缘截断（`card_cut` / `section_cut`）不触发 `needs_review` |
+| `status.anomalies`：异常列表 | `[{"code": "...", "message": "..."}]`，无异常时为 `[]`；人级和全局 `summary` 另有 `needs_review` 计数 |
 
 ### 身份（按人投票，`medins/identity.py`）
 

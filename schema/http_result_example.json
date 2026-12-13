@@ -39,7 +39,9 @@
           "message": "",
           "detail": "",
           "process": "ok",
-          "flags": []
+          "flags": [],
+          "needs_review": false,
+          "anomalies": []
         },
         "identity": {
           "name": "",
@@ -131,7 +133,8 @@
       },
       "process": {
         "ok": 1
-      }
+      },
+      "needs_review": 0
     }
   }
 }

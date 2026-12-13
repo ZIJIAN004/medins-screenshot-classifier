@@ -155,6 +155,88 @@ def fields_ok(md: str, view: dict, needed) -> bool:
     return bool(rows) and all(all(r.get(c) for c in needed) and DATE.match(r.get("参保时间", "")) for r in rows)
 
 
+REQUIRED_FIELDS = {
+    "app_record_list": CARD_FIELDS,
+    "app_record_detail": DETAIL_FIELDS,
+}
+
+
+def missing_required_fields(entry: dict) -> list[str]:
+    """Missing or invalid required fields on a normal-status record list / detail page."""
+    st = entry.get("status") or {}
+    if st.get("page") != "ok":
+        return []
+    page_type = (entry.get("source") or {}).get("page_type", "")
+    needed = REQUIRED_FIELDS.get(page_type)
+    if not needed:
+        return []
+    rows = [dict(zip(t["headers"], r)) for t in entry.get("tables") or [] for r in t["rows"]]
+    raw = entry.get("raw") or []
+    if not rows:
+        return list(needed)
+    # Conservative: only skip edge-truncated rows when raw and table rows align 1:1;
+    # otherwise missing fields still trigger review rather than risking silent omission.
+    skip_idx = ({i for i, rec in enumerate(raw) if isinstance(rec, dict) and rec.get("_截断")}
+                if len(raw) == len(rows) else set())
+    missing: set[str] = set()
+    for i, row in enumerate(rows):
+        if i in skip_idx:
+            continue
+        for col in needed:
+            val = row.get(col, "")
+            if not val or (col == "参保时间" and not DATE.match(val)):
+                missing.add(col)
+    return [col for col in needed if col in missing]
+
+
+def annotate_review(entry: dict, failed_parts: int | None = None, total_parts: int | None = None) -> dict:
+    """Populate status.needs_review and status.anomalies uniformly for downstream human review."""
+    st = entry["status"]
+    process = st.get("process", "")
+    detail = (st.get("detail") or "").strip()
+    flags = set(st.get("flags") or [])
+    page_type = (entry.get("source") or {}).get("page_type", "")
+    prev_partial = next((a.get("message") for a in st.get("anomalies") or []
+                         if isinstance(a, dict) and a.get("code") == "partial_ocr"), "")
+    anomalies: list[dict[str, str]] = []
+
+    if process == "skipped":
+        anomalies.append({"code": "skipped", "message": "图片尺寸过小（短边小于 300px），已跳过识别"})
+    elif process == "unreadable":
+        msg = detail if detail else "图片无法读取或预处理失败"
+        anomalies.append({"code": "unreadable", "message": msg})
+    elif process == "ocr_failed":
+        msg = f"OCR 多次重试后仍失败：{detail}" if detail else "OCR 多次重试后仍失败"
+        anomalies.append({"code": "ocr_failed", "message": msg})
+    elif process == "error":
+        msg = detail if detail.startswith("解析出错") else (f"结构化解析出错：{detail}" if detail else "结构化解析出错")
+        anomalies.append({"code": "parse_error", "message": msg})
+    else:
+        if process == "partial":
+            if failed_parts is not None and total_parts:
+                ok_parts = max(0, total_parts - failed_parts)
+                msg = f"部分区域 OCR 失败（成功 {ok_parts}/{total_parts} 块），结果可能不完整"
+            elif prev_partial:
+                msg = prev_partial
+            else:
+                msg = "部分区域 OCR 失败，结果可能不完整"
+            anomalies.append({"code": "partial_ocr", "message": msg})
+        if process == "unclassified" or not page_type:
+            anomalies.append({"code": "unclassified", "message": "无法识别页面类型或布局不符合已知医保页面规范"})
+        missing = missing_required_fields(entry)
+        if missing:
+            anomalies.append({"code": "missing_required_fields",
+                              "message": f"多次补读后仍缺少关键字段：{'、'.join(missing)}"})
+        if "value_unread" in flags:
+            anomalies.append({"code": "value_unread", "message": "首页金额区域无法确定账户余额"})
+        if "identity_conflict" in flags:
+            anomalies.append({"code": "identity_conflict", "message": "页面身份信息与同人其他截图不一致"})
+
+    st["needs_review"] = bool(anomalies)
+    st["anomalies"] = anomalies
+    return entry
+
+
 class Runner:
     """std_model: MinerU standard API model ("vlm" / "pipeline") used for whole-screen list cards and for any card /
     detail page the Agent API read incompletely; None (or no token) = Agent API only."""
@@ -389,13 +471,13 @@ class Runner:
             entry.update(source={"device": "", "form": "", "page_type": "", "watermark": False, "parts": 0},
                          status={"page": "", "message": "", "detail": prep["error"], "process": "unreadable", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
-            return entry, None
+            return annotate_review(entry), None
         source = {"device": prep["device"], "form": prep["form"], "page_type": "", "watermark": prep["watermark"],
                   "parts": len(parts)}
         if prep["form"] == "skip":
             entry.update(source=source, status={"page": "", "message": "", "detail": "", "process": "skipped", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
-            return entry, None
+            return annotate_review(entry), None
         mds, failed, errors = [], 0, []
         for _, _, fut, _, _ in parts:
             try:
@@ -517,7 +599,7 @@ class Runner:
             entry.update(source=source, status={"page": "", "message": "", "detail": "; ".join(errors[:2]),
                                                 "process": "ocr_failed", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
-            return entry, None
+            return annotate_review(entry), None
         return entry, {"mds": mds, "prep": prep, "parts": parts, "source": source, "as_cards": as_cards,
                        "failed": failed, "used_std": used_std}
 
@@ -534,7 +616,7 @@ class Runner:
             entry.update(source=source, status={"page": "", "message": "", "detail": f"解析出错：{e!r}"[:200],
                                                 "process": "error", "flags": []},
                          identity=dict(EMPTY_ID), tables=[], raw=[])
-            return entry
+            return annotate_review(entry)
         source["page_type"] = info["page_type"]
         st = info["status"]
         process = "ok" if not failed else "partial"
@@ -548,6 +630,7 @@ class Runner:
                              "flags": sorted(flags)},
                      identity={"name": info["identity"]["name"], "phone": "", "id_last4": info["identity"]["id_last4"]},
                      tables=info["tables"], raw=info["raw"])
+        annotate_review(entry, failed_parts=failed, total_parts=source["parts"])
         entry["_id_shown"] = info["identity"].get("id", "")  # the ID as shown (tables mask it); voting only, removed later
         return entry
 
@@ -568,6 +651,10 @@ class Runner:
             for t in e["tables"]:
                 t["rows"] = [[row[h] for h in t["headers"]] for row in (next(it) for _ in t["rows"])]
             e["identity"], e["status"]["flags"] = dict(voted), v["flags"]
+            annotate_review(e)
+        for e in per_image:
+            if "needs_review" not in e["status"]:
+                annotate_review(e)
         out = {"person": {"person_id": person.person_id, "folder": person.folder},
                "identity": voted, "identity_votes": votes, "watermark_identity": wm, "per_image": per_image,
                "page_summary": page_summary(per_image), "summary": summarize(per_image)}
@@ -579,7 +666,8 @@ class Runner:
 def summarize(entries) -> dict:
     return {"total": len(entries),
             "page": dict(Counter(e["status"]["page"] for e in entries if e["status"]["page"])),
-            "process": dict(Counter(e["status"]["process"] for e in entries))}
+            "process": dict(Counter(e["status"]["process"] for e in entries)),
+            "needs_review": sum(1 for e in entries if e["status"].get("needs_review"))}
 
 
 def page_summary(entries) -> str:
