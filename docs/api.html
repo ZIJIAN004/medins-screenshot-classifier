@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>医保截图识别 HTTP API v1 接口文档</title>
+  <style>
+    :root {
+      --bg-card: var(--card, #ffffff);
+      --bg-soft: var(--secondary, #f4f6f9);
+      --bg-code: var(--code-background, #161b22);
+      --fg-main: var(--foreground, #111827);
+      --fg-muted: var(--muted-foreground, #4b5563);
+      --border-color: var(--border, #e5e7eb);
+      --brand: var(--primary, #2563eb);
+      --brand-fg: var(--primary-foreground, #ffffff);
+      --ok: var(--success, #16a34a);
+      --warn: var(--warning, #d97706);
+      --warn-bg: var(--warning-surface, rgba(217, 119, 6, 0.12));
+      --err: var(--destructive, #dc2626);
+      --err-bg: var(--destructive-surface, rgba(220, 38, 38, 0.1));
+      --info-c: var(--info, #0284c7);
+      --r: var(--radius, 10px);
+      --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+      --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      color: var(--fg-main);
+      line-height: 1.6;
+      font-size: 14px;
+    }
+
+    .doc {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+
+    /* Header & Nav */
+    .doc-header {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--r);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+
+    .doc-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .doc-header h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .version-badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--brand);
+      color: var(--brand-fg);
+    }
+
+    .doc-sub {
+      margin: 8px 0 14px;
+      color: var(--fg-muted);
+      font-size: 13px;
+    }
+
+    .nav-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .nav-pills a {
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg-main);
+      background: var(--bg-soft);
+      border: 1px solid var(--border-color);
+      padding: 5px 12px;
+      border-radius: 999px;
+    }
+
+    .nav-pills a:hover {
+      border-color: var(--brand);
+      color: var(--brand);
+    }
+
+    /* Sections */
+    section {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--r);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 17px;
+      font-weight: 700;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h2 .sec-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: var(--brand-fg);
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    h3 {
+      margin: 16px 0 8px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    p { margin: 6px 0 10px; }
+
+    /* Callouts */
+    .callout {
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin: 10px 0 14px;
+      font-size: 13px;
+      border-left: 3px solid var(--info-c);
+      background: var(--bg-soft);
+    }
+    .callout.warn {
+      border-left-color: var(--warn);
+      background: var(--warn-bg);
+    }
+    .callout.err {
+      border-left-color: var(--err);
+      background: var(--err-bg);
+    }
+
+    /* Flow steps */
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+      margin: 12px 0 16px;
+    }
+
+    .flow-step {
+      background: var(--bg-soft);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .flow-step .step-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--brand);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .flow-step .step-title {
+      font-weight: 700;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+
+    .flow-step .step-desc {
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+
+    /* Badges */
+    .method {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      min-width: 54px;
+      text-align: center;
+      color: #fff;
+    }
+    .m-post { background: #16a34a; }
+    .m-get { background: #2563eb; }
+    .m-del { background: #dc2626; }
+
+    .code-badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-soft);
+    }
+    .c-ok { color: var(--ok); }
+    .c-warn { color: var(--warn); }
+    .c-err { color: var(--err); }
+
+    code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      background: var(--bg-soft);
+      padding: 1px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+
+    td:first-child code {
+      white-space: nowrap;
+    }
+
+    /* Code blocks */
+    .code-wrap {
+      position: relative;
+      margin: 8px 0 14px;
+    }
+
+    .code-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #21262d;
+      color: #c9d1d9;
+      padding: 6px 12px;
+      border-radius: 8px 8px 0 0;
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+
+    .copy-btn {
+      background: #30363d;
+      color: #f0f6fc;
+      border: 1px solid #484f58;
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-size: 11px;
+      cursor: pointer;
+      font-family: var(--sans);
+    }
+    .copy-btn:hover { background: #484f58; }
+
+    pre {
+      margin: 0;
+      background: var(--bg-code);
+      color: #e6edf3;
+      padding: 12px 14px;
+      border-radius: 0 0 8px 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      color: inherit;
+      font-size: inherit;
+      word-break: normal;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 8px 0 14px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-color);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--bg-soft);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    /* Collapsible details */
+    details {
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      margin: 10px 0;
+      background: var(--bg-soft);
+    }
+
+    summary {
+      padding: 9px 12px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    details .details-body {
+      padding: 0 12px 12px;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 6px 0 10px;
+    }
+
+    .chip {
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border-color);
+      font-family: var(--mono);
+    }
+
+    .footer-note {
+      text-align: center;
+      font-size: 12px;
+      color: var(--fg-muted);
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="doc">
+    <!-- 顶部概览 -->
+    <header class="doc-header">
+      <div class="doc-title-row">
+        <h1>医保截图识别 HTTP API 接口文档</h1>
+        <span class="version-badge">v1 · 异步任务模式</span>
+      </div>
+      <p class="doc-sub">
+        面向业务后端的接入说明：<strong>一人一批、直接上传原图（无需切图）、异步轮询、一次取回整批合并 JSON</strong>。
+        除 <code>/health</code> 与 <code>/ready</code> 外，所有接口均需在请求头携带 <code>X-API-Key</code>。
+      </p>
+      <nav class="nav-pills">
+        <a href="#sec-request">1. 如何请求</a>
+        <a href="#sec-response">2. 返回什么</a>
+        <a href="#sec-tables">3. 标准表与页面类型</a>
+        <a href="#sec-errors">4. 可能返回的错误信息</a>
+      </nav>
+    </header>
+
+    <!-- 第一部分：如何请求 -->
+    <section id="sec-request">
+      <h2><span class="sec-num">1</span>如何请求</h2>
+
+      <div class="flow">
+        <div class="flow-step">
+          <div class="step-tag">Step 1 · 提交</div>
+          <div class="step-title">POST 上传原图</div>
+          <div class="step-desc">上传同一人的 1–50 张原图，立即返回 <code>202</code> 与 <code>task_id</code></div>
+        </div>
+        <div class="flow-step">
+          <div class="step-tag">Step 2 · 轮询</div>
+          <div class="step-title">GET 查询进度</div>
+          <div class="step-desc">建议每 3 秒查一次，直到 <code>status</code> 变为 <code>completed</code> 或 <code>failed</code></div>
+        </div>
+        <div class="flow-step">
+          <div class="step-tag">Step 3 · 取数</div>
+          <div class="step-title">GET 拉取结果</div>
+          <div class="step-desc">一次性获取整批合并后的结构化 JSON，无需按图或按切片请求</div>
+        </div>
+        <div class="flow-step">
+          <div class="step-tag">Step 4 · 可选清理</div>
+          <div class="step-title">DELETE 删除任务</div>
+          <div class="step-desc">落库后可主动清理；不删除则默认保留 4 小时后自动清理</div>
+        </div>
+      </div>
+
+      <h3>接口端点一览</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>方法</th>
+              <th>路径</th>
+              <th>鉴权</th>
+              <th>成功状态码</th>
+              <th>用途</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="method m-post">POST</span></td>
+              <td><code>/api/v1/recognitions</code></td>
+              <td>需要 <code>X-API-Key</code></td>
+              <td><span class="code-badge c-ok">202</span></td>
+              <td>提交一批原图（<code>multipart/form-data</code>），创建异步识别任务</td>
+            </tr>
+            <tr>
+              <td><span class="method m-get">GET</span></td>
+              <td><code>/api/v1/recognitions/{task_id}</code></td>
+              <td>需要 <code>X-API-Key</code></td>
+              <td><span class="code-badge c-ok">200</span></td>
+              <td>查询任务状态与已处理原图数</td>
+            </tr>
+            <tr>
+              <td><span class="method m-get">GET</span></td>
+              <td><code>/api/v1/recognitions/{task_id}/result</code></td>
+              <td>需要 <code>X-API-Key</code></td>
+              <td><span class="code-badge c-ok">200</span></td>
+              <td>任务 <code>completed</code> 后一次性取回完整识别结果 JSON</td>
+            </tr>
+            <tr>
+              <td><span class="method m-del">DELETE</span></td>
+              <td><code>/api/v1/recognitions/{task_id}</code></td>
+              <td>需要 <code>X-API-Key</code></td>
+              <td><span class="code-badge c-ok">204</span></td>
+              <td>删除已完成/失败任务，或取消排队中（<code>queued</code>）任务</td>
+            </tr>
+            <tr>
+              <td><span class="method m-get">GET</span></td>
+              <td><code>/health</code> / <code>/ready</code></td>
+              <td>无需密钥</td>
+              <td><span class="code-badge c-ok">200</span></td>
+              <td>服务存活检查 / 识别后台就绪检查（未就绪返回 <code>503</code>）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>提交参数与硬性限制（<code>POST /api/v1/recognitions</code>）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>表单字段</th>
+              <th>必填</th>
+              <th>格式与约束</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>request_id</code></td>
+              <td>是</td>
+              <td>客户端生成的幂等批次号，1–100 位字符（仅允许 <code>A-Z a-z 0-9 _ . -</code>）。同一客户在记录保留期内重复提交相同输入会返回原任务；改了输入返回 <code>409</code>。</td>
+            </tr>
+            <tr>
+              <td><code>person_id</code></td>
+              <td>是</td>
+              <td>业务内部人员编号，1–100 位字符（规则同上），<strong>不要填姓名或身份证号</strong>。不同人员必须分批提交，避免跨人身份投票混在一起。</td>
+            </tr>
+            <tr>
+              <td><code>files</code></td>
+              <td>是</td>
+              <td>1–50 张 JPEG / PNG 原图，每张重复使用字段名 <code>files</code>，服务端按上传顺序编号（<code>image_index</code> 从 1 开始）。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout warn">
+        <strong>上传须知：</strong>
+        ① 必须携带 <code>Content-Length</code> 请求头，不支持 <code>Transfer-Encoding: chunked</code> 分块上传；
+        ② 单图 ≤ 20 MiB、≤ 3000 万像素、最长边 ≤ 32768 px；
+        ③ 整批 ≤ 2.5 亿像素，请求体含表单开销 ≤ 128 MiB；
+        ④ 禁止在业务日志中打印 <code>X-API-Key</code>、原始截图或包含个人隐私的完整响应。
+      </div>
+
+      <h3>调用示例（cURL）</h3>
+      <div class="code-wrap">
+        <div class="code-bar">
+          <span>shell · 提交 → 轮询 → 取结果 → 清理</span>
+          <button class="copy-btn" data-copy="curl-demo">复制</button>
+        </div>
+        <pre><code id="curl-demo">BASE="http://&lt;服务地址&gt;/api/v1/recognitions"
+API_KEY="&lt;你的 X-API-Key&gt;"
+
+# 1. 上传同一人的多张原图（无需切图）
+curl -sS -X POST "$BASE" \
+  -H "X-API-Key: $API_KEY" \
+  -F "request_id=batch-20261213-001" \
+  -F "person_id=p001" \
+  -F "files=@long.png" \
+  -F "files=@detail.jpg"
+
+# 2. 轮询状态（queued / processing 时建议间隔 3 秒）
+TASK_ID="38cf6f4307084733b9e9ec21fbb40e2b"
+curl -sS -H "X-API-Key: $API_KEY" "$BASE/$TASK_ID"
+
+# 3. 状态为 completed 后，一次取回整批 JSON
+curl -sS -H "X-API-Key: $API_KEY" "$BASE/$TASK_ID/result"
+
+# 4. （可选）业务侧保存成功后主动删除
+curl -sS -X DELETE -H "X-API-Key: $API_KEY" "$BASE/$TASK_ID"</code></pre>
+      </div>
+
+      <details>
+        <summary>查看 Python 完整接入与解析示例（含幂等提交、轮询、按表头取数）</summary>
+        <div class="details-body">
+          <div class="code-wrap">
+            <div class="code-bar">
+              <span>python</span>
+              <button class="copy-btn" data-copy="py-demo">复制</button>
+            </div>
+            <pre><code id="py-demo">import time
+import requests
+
+BASE = "http://&lt;服务地址&gt;/api/v1/recognitions"
+HEADERS = {"X-API-Key": "&lt;你的 X-API-Key&gt;"}
+
+# 1. 提交任务
+with open("long.png", "rb") as f:
+    resp = requests.post(
+        BASE,
+        headers=HEADERS,
+        data={"request_id": "demo-001", "person_id": "p001"},
+        files=[("files", ("long.png", f, "image/png"))],
+        timeout=30,
+    )
+resp.raise_for_status()
+task_id = resp.json()["task_id"]
+
+# 2. 轮询状态
+while True:
+    st = requests.get(f"{BASE}/{task_id}", headers=HEADERS, timeout=10).json()
+    if st["status"] == "completed":
+        break
+    if st["status"] == "failed":
+        raise RuntimeError(f"识别任务失败: {st.get('error')}")
+    time.sleep(3)
+
+# 3. 获取完整结果并提取标准表记录
+body = requests.get(f"{BASE}/{task_id}/result", headers=HEADERS, timeout=15).json()
+for img in body["result"]["per_image"]:
+    s = img["status"]
+    if s["needs_review"]:
+        # 识别异常或缺失关键字段：按 anomalies 转人工复核
+        print("需人工复核:", img["image_index"], s["anomalies"])
+        continue
+    if s["page"] != "ok":
+        # 页面本身失败（query_failed / fetch_failed / no_record）：按业务状态记录
+        continue
+    for table in img["tables"]:
+        for row in table["rows"]:
+            record = dict(zip(table["headers"], row))
+            print(img["image_index"], table["name"], record)</code></pre>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 第二部分：返回什么 -->
+    <section id="sec-response">
+      <h2><span class="sec-num">2</span>返回什么</h2>
+
+      <div class="callout">
+        <strong>核心结构说明：</strong>
+        对外<strong>按原图合并返回</strong>，不是“每个切片一个 JSON”。服务端内部对长图或复杂页面的分块处理会自动合并回原图对应的条目；
+        调用 <code>GET /result</code> 一次拿回整批 JSON，其中 <code>result.per_image[]</code> 与上传的原图一一对应。
+      </div>
+
+      <h3>2.1 提交响应（HTTP 202）与进度查询响应（HTTP 200）</h3>
+      <p>两者返回结构相同；任务失败时多出 <code>error</code> 字段，均不包含 <code>result</code>：</p>
+      <div class="code-wrap">
+        <div class="code-bar">
+          <span>json · 排队中 / 处理中 / 失败</span>
+          <button class="copy-btn" data-copy="status-json">复制</button>
+        </div>
+        <pre><code id="status-json">// 提交成功 (HTTP 202) 或 轮询中 (HTTP 200)
+{
+  "task_id": "38cf6f4307084733b9e9ec21fbb40e2b",
+  "status": "queued",        // queued | processing | completed | failed
+  "total_images": 1,         // 本批原图总数（不是切片数）
+  "completed_images": 0      // 已处理完成的原图数（含识别失败的图）
+}
+
+// 任务失败 (HTTP 200)
+{
+  "task_id": "38cf6f4307084733b9e9ec21fbb40e2b",
+  "status": "failed",
+  "total_images": 1,
+  "completed_images": 0,
+  "error": "Image expired"
+}</code></pre>
+      </div>
+
+      <h3>2.2 完整结果响应（<code>GET /api/v1/recognitions/{task_id}/result</code> · HTTP 200）</h3>
+      <p>下例为上传 1 张含 2 张参保卡片的长图（内部切分 2 块）后，合并产出的完整返回 JSON：</p>
+      <div class="code-wrap">
+        <div class="code-bar">
+          <span>json · 完整结果样例</span>
+          <button class="copy-btn" data-copy="result-json">复制</button>
+        </div>
+        <pre><code id="result-json">{
+  "task_id": "38cf6f4307084733b9e9ec21fbb40e2b",
+  "status": "completed",
+  "total_images": 1,
+  "completed_images": 1,
+  "result": {
+    "person": {
+      "person_id": "p001",
+      "folder": ""
+    },
+    "identity": { "name": "", "phone": "", "id_last4": "" },
+    "identity_votes": { "name": {}, "phone": {}, "id_last4": {} },
+    "watermark_identity": { "name": "", "phone": "", "id_last4": "" },
+    "per_image": [
+      {
+        "image_index": 1,
+        "image": "001.png",
+        "source": {
+          "device": "phone",
+          "form": "long",
+          "watermark": false,
+          "parts": 2,
+          "page_type": "app_record_list"
+        },
+        "status": {
+          "page": "ok",
+          "message": "",
+          "detail": "",
+          "process": "ok",
+          "flags": [],
+          "needs_review": false,
+          "anomalies": []
+        },
+        "identity": { "name": "", "phone": "", "id_last4": "" },
+        "tables": [
+          {
+            "name": "personal_info",
+            "title": "参保记录查询（含长截图切出的卡片、单卡片裁图）",
+            "headers": [
+              "参保地", "参保人员姓名", "证件类型", "身份证号", "参保时间",
+              "参保险种", "参保身份", "参保状态", "工作状态", "参保单位名称",
+              "医保账户余额", "缴费基数", "缴费总数", "个人缴纳", "单位缴纳"
+            ],
+            "rows": [
+              ["示例省甲市", "", "", "", "2020-01-01", "职工基本医疗保险", "", "参保缴费", "", "示例甲公司", "", "", "", "", ""],
+              ["示例省乙市", "", "", "", "2020-01-01", "职工基本医疗保险", "", "参保缴费", "", "示例乙公司", "", "", "", "", ""]
+            ]
+          }
+        ],
+        "raw": [
+          {
+            "&lt;卡片标题&gt;": "示例省甲市",
+            "单位名称": "示例甲公司",
+            "参保险种": "职工基本医疗保险",
+            "参保状态": "参保缴费",
+            "本次参保日期": "2020-01-01"
+          },
+          {
+            "&lt;卡片标题&gt;": "示例省乙市",
+            "单位名称": "示例乙公司",
+            "参保险种": "职工基本医疗保险",
+            "参保状态": "参保缴费",
+            "本次参保日期": "2020-01-01"
+          }
+        ]
+      }
+    ],
+    "page_summary": "共 1 张：参保记录查询 1 张；参保地：示例省甲市、示例省乙市",
+    "summary": {
+      "total": 1,
+      "page": { "ok": 1 },
+      "process": { "ok": 1 },
+      "needs_review": 0
+    }
+  }
+}</code></pre>
+      </div>
+
+      <h3>2.3 关键字段说明</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>JSON 路径</th>
+              <th>类型</th>
+              <th>含义与消费建议</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>result.person.person_id</code></td>
+              <td>string</td>
+              <td>提交时传入的人员编号。<code>result</code> 是<strong>单人对象</strong>，不是数组。</td>
+            </tr>
+            <tr>
+              <td><code>result.identity</code></td>
+              <td>object</td>
+              <td>同批次多图投票融合出的身份（<code>name</code> / <code>phone</code> / <code>id_last4</code>），缺失为空字符串。</td>
+            </tr>
+            <tr>
+              <td><code>result.identity_votes</code> / <code>watermark_identity</code></td>
+              <td>object</td>
+              <td>各候选身份的得票统计 / 水印识别身份，供人工核对。</td>
+            </tr>
+            <tr>
+              <td><code>result.per_image[]</code></td>
+              <td>array</td>
+              <td>每张上传原图对应一个对象，<code>image_index</code> 从 1 开始，与上传顺序严格一致；<code>image</code> 为服务端生成的序号文件名。</td>
+            </tr>
+            <tr>
+              <td><code>per_image[].source</code></td>
+              <td>object</td>
+              <td>图片元数据：<code>device</code>（phone/pc）、<code>form</code>（short/long/card/pc）、<code>watermark</code>、<code>parts</code>（内部分块数）、<code>page_type</code>（自动识别的页面类型）。</td>
+            </tr>
+            <tr>
+              <td><code>per_image[].status</code></td>
+              <td>object</td>
+              <td>双层状态与统一复核：<code>process</code>（处理状态）、<code>page</code>（截图业务状态）、<code>flags</code>（告警标记）、<code>message</code>、<code>detail</code>、<code>needs_review</code>（是否需人工复核）与 <code>anomalies</code>（异常列表）。</td>
+            </tr>
+            <tr>
+              <td><code>per_image[].tables[]</code></td>
+              <td>array</td>
+              <td><strong>业务主消费层</strong>：标准化二维表。按 <code>name</code> 区分 <code>personal_info</code> / <code>payment_info</code>，把 <code>headers</code> 与 <code>rows</code> 逐行按位置配对；空字符串 <code>""</code> 表示缺失而非 0。</td>
+            </tr>
+            <tr>
+              <td><code>per_image[].raw[]</code></td>
+              <td>array</td>
+              <td>页面原始键值对层（未规范化、按业务记录组织），用于溯源核对；失败页也会尽量保留页面原文。</td>
+            </tr>
+            <tr>
+              <td><code>result.summary</code> / <code>page_summary</code></td>
+              <td>object / string</td>
+              <td>原图级状态计数（含 <code>needs_review</code> 需复核张数）/ 人工可读摘要（业务逻辑请勿解析 <code>page_summary</code> 文本）。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 第三部分：标准表与页面类型 -->
+    <section id="sec-tables">
+      <h2><span class="sec-num">3</span>标准表结构与页面类型对照</h2>
+
+      <p>全接口只有 <strong>2 套固定表头</strong>，不同页面类型只影响「出几行」以及「填充了哪几列」（未包含的列统一为 <code>""</code>）：</p>
+
+      <h3>表 1：<code>personal_info</code>（固定 15 列）</h3>
+      <div class="chips">
+        <span class="chip">1. 参保地</span>
+        <span class="chip">2. 参保人员姓名</span>
+        <span class="chip">3. 证件类型</span>
+        <span class="chip">4. 身份证号</span>
+        <span class="chip">5. 参保时间</span>
+        <span class="chip">6. 参保险种</span>
+        <span class="chip">7. 参保身份</span>
+        <span class="chip">8. 参保状态</span>
+        <span class="chip">9. 工作状态</span>
+        <span class="chip">10. 参保单位名称</span>
+        <span class="chip">11. 医保账户余额</span>
+        <span class="chip">12. 缴费基数</span>
+        <span class="chip">13. 缴费总数</span>
+        <span class="chip">14. 个人缴纳</span>
+        <span class="chip">15. 单位缴纳</span>
+      </div>
+
+      <h3>表 2：<code>payment_info</code>（固定 8 列）</h3>
+      <div class="chips">
+        <span class="chip">1. 参保地</span>
+        <span class="chip">2. 缴费日期</span>
+        <span class="chip">3. 参保险种类型</span>
+        <span class="chip">4. 缴费基数</span>
+        <span class="chip">5. 合计缴纳金额</span>
+        <span class="chip">6. 个人缴费金额</span>
+        <span class="chip">7. 单位缴费金额</span>
+        <span class="chip">8. 参保单位</span>
+      </div>
+
+      <h3>页面类型（<code>source.page_type</code>）与行数映射</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th><code>page_type</code></th>
+              <th>页面说明</th>
+              <th>目标表</th>
+              <th><code>rows</code> 行数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>app_record_list</code></td>
+              <td>App 参保记录查询（含长图、单卡片裁图）</td>
+              <td><code>personal_info</code></td>
+              <td><strong>N 行</strong>（1 张完整卡片 1 行）</td>
+            </tr>
+            <tr>
+              <td><code>app_record_detail</code></td>
+              <td>App 参保记录详情</td>
+              <td><code>personal_info</code></td>
+              <td>1 行</td>
+            </tr>
+            <tr>
+              <td><code>app_insurance_query</code></td>
+              <td>App 参保查询</td>
+              <td><code>personal_info</code></td>
+              <td>1 行</td>
+            </tr>
+            <tr>
+              <td><code>app_home</code></td>
+              <td>App 首页（参保地 + 医保账户余额）</td>
+              <td><code>personal_info</code></td>
+              <td>1 行</td>
+            </tr>
+            <tr>
+              <td><code>app_medical_code</code></td>
+              <td>医保码（参保地 + 身份投票）</td>
+              <td><code>personal_info</code></td>
+              <td>1 行</td>
+            </tr>
+            <tr>
+              <td><code>pc_insured_info</code></td>
+              <td>PC 网厅个人参保信息（三节自动合并）</td>
+              <td><code>personal_info</code></td>
+              <td>1 行</td>
+            </tr>
+            <tr>
+              <td><code>pc_payment_info</code></td>
+              <td>PC 网厅个人缴费信息</td>
+              <td><code>payment_info</code></td>
+              <td><strong>N 行</strong>（1 条缴费记录 1 行）</td>
+            </tr>
+            <tr>
+              <td><code>app_query_failed</code> / <code>pc_home</code></td>
+              <td>App 查询失败 / PC 网厅获取信息失败</td>
+              <td>无（<code>tables: []</code>）</td>
+              <td>0 行（原因在 <code>status.detail</code>）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 第四部分：错误信息 -->
+    <section id="sec-errors">
+      <h2><span class="sec-num">4</span>可能返回的错误信息</h2>
+
+      <p>错误按发生阶段分为 <strong>3 层</strong>：HTTP 协议/参数层、异步任务层、单图识别层。</p>
+
+      <h3>4.1 HTTP 错误响应（非 2xx）</h3>
+      <p>除 <code>/ready</code> 返回 <code>{"ready": false}</code> 外，其余 HTTP 错误统一返回 <code>{"detail": "&lt;错误原因&gt;"}</code>：</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>HTTP 状态码</th>
+              <th>典型响应体 <code>detail</code></th>
+              <th>触发原因</th>
+              <th>调用方处理建议</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="code-badge c-err">400</span></td>
+              <td>表单解析错误</td>
+              <td>文件超过 50 张、多余表单字段、multipart 格式错误</td>
+              <td>检查表单字段名是否仅为 <code>request_id</code>、<code>person_id</code>、<code>files</code></td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-err">401</span></td>
+              <td><code>{"detail": "Unauthorized"}</code></td>
+              <td>缺少 <code>X-API-Key</code> 或密钥无效</td>
+              <td>检查密钥配置，勿重试无效密钥</td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-err">404</span></td>
+              <td><code>{"detail": "Task not found"}</code></td>
+              <td>任务不存在、已超过 4 小时被清理、已删除、或不属于当前密钥</td>
+              <td>确认 <code>task_id</code> 与密钥匹配；若已过期需用新 <code>request_id</code> 重新提交</td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-warn">409</span></td>
+              <td>
+                <code>request_id already used for different input</code><br />
+                <code>queued</code> / <code>processing</code> / <code>failed</code><br />
+                <code>Task in progress</code>
+              </td>
+              <td>
+                ① 提交接口：同一 <code>request_id</code> 改了人员或图片内容/顺序<br />
+                ② 结果接口：任务未完成或已失败<br />
+                ③ 删除接口：任务正在执行中
+              </td>
+              <td>
+                ① 重做必须换新 <code>request_id</code>；原样重试请保持字节与顺序一致<br />
+                ② 先查状态接口，<code>completed</code> 后再取结果<br />
+                ③ 等待任务结束后再删除
+              </td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-err">411</span></td>
+              <td><code>{"detail": "Content-Length required"}</code></td>
+              <td>缺少合法 <code>Content-Length</code> 或使用了 <code>Transfer-Encoding: chunked</code></td>
+              <td>关闭分块传输，发送完整 <code>Content-Length</code></td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-err">413</span></td>
+              <td>
+                <code>Request too large</code><br />
+                <code>Image too large</code><br />
+                <code>Pixel limit exceeded</code>
+              </td>
+              <td>
+                请求体 &gt; 128 MiB；或单图 &gt; 20 MiB；或单边 &gt; 32768px / 单图 &gt; 3000 万像素 / 整批 &gt; 2.5 亿像素
+              </td>
+              <td>拆分成多批或合理压缩图片后重传</td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-err">422</span></td>
+              <td>
+                <code>Invalid request_id or person_id</code><br />
+                <code>Expected files</code><br />
+                <code>Invalid JPEG or PNG</code>
+              </td>
+              <td>ID 字符/长度不合法；未传文件；图片损坏或非 JPEG/PNG 格式</td>
+              <td>校验参数与图片格式，修正后重新提交</td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-warn">429</span></td>
+              <td><code>{"detail": "Queue full"}</code></td>
+              <td>服务端当前未完成任务数已达队列上限（50）</td>
+              <td>指数退避后重试，<strong>保持原 <code>request_id</code></strong></td>
+            </tr>
+            <tr>
+              <td><span class="code-badge c-warn">503</span></td>
+              <td><code>{"ready": false}</code>（<code>/ready</code> 接口）</td>
+              <td>后台识别进程未启动或心跳超时（60 秒无更新）</td>
+              <td>暂停发单并告警运维检查后台识别进程</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>4.2 异步任务级失败（轮询返回 <code>status: "failed"</code>）</h3>
+      <div class="callout err">
+        当 <code>GET /api/v1/recognitions/{task_id}</code> 返回 <code>"status": "failed"</code> 时，<strong>应立即停止轮询</strong>，读取 <code>error</code> 字段排查；如需重做请使用新的 <code>request_id</code>。
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th><code>error</code> 原文</th>
+              <th>含义</th>
+              <th>处理建议</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>Image expired</code></td>
+              <td>任务排队超过原图保留时限（默认 1 小时），原图已自动清理</td>
+              <td>检查服务吞吐积压情况，使用新 <code>request_id</code> 重新提交</td>
+            </tr>
+            <tr>
+              <td><code>Attempt limit reached</code></td>
+              <td>任务执行中断后重试次数已达上限（默认 2 次）</td>
+              <td>检查是否单批图片异常或服务频繁重启，必要时拆批重试</td>
+            </tr>
+            <tr>
+              <td><code>Recognition failed</code></td>
+              <td>后台识别引擎执行期间发生未预期异常</td>
+              <td>结合服务端日志定位（对外不暴露内部堆栈），排查后重试</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>4.3 单图级状态、统一异常与人工复核（<code>per_image[].status</code>）</h3>
+      <p>整批任务 <code>completed</code> 后，优先看 <code>status.needs_review</code> 与 <code>status.anomalies</code> 判断是否需要人工复核，同时可结合 <code>process</code>、<code>page</code> 与 <code>flags</code> 做细粒度分流：</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>字段</th>
+              <th>枚举值</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>status.process</code><br />（服务端处理状态）</td>
+              <td>
+                <code>ok</code> · <code>partial</code> · <code>ocr_failed</code> · <code>unclassified</code> · <code>skipped</code> · <code>unreadable</code> · <code>error</code>
+              </td>
+              <td>
+                <code>ok</code> 正常完成；<code>partial</code> 部分区域识别为空；<code>ocr_failed</code> 所有区域均无返回（原因见 <code>detail</code>）；<code>unclassified</code> 无法归类页面；<code>skipped</code> 过小图被跳过；<code>unreadable</code> 图片损坏/打不开；<code>error</code> 该图解析报错（不影响同批其他图）。
+              </td>
+            </tr>
+            <tr>
+              <td><code>status.page</code><br />（截图业务状态）</td>
+              <td>
+                <code>ok</code> · <code>query_failed</code> · <code>fetch_failed</code> · <code>no_record</code> · <code>loading</code> · <code>not_data_page</code>
+              </td>
+              <td>
+                <code>ok</code> 正常有数据页；<code>query_failed</code> App 提示查询失败（原因见 <code>detail</code>）；<code>fetch_failed</code> 网厅提示获取信息失败；<code>no_record</code> 暂无数据；<code>loading</code> 加载中/被遮罩；<code>not_data_page</code> 非参保数据页。
+              </td>
+            </tr>
+            <tr>
+              <td><code>status.flags</code><br />（复核提醒列表）</td>
+              <td>
+                <code>card_cut</code> · <code>section_cut</code> · <code>value_masked</code> · <code>value_unread</code> · <code>id_unmasked</code> · <code>identity_corrected</code> · <code>identity_conflict</code>
+              </td>
+              <td>
+                <code>card_cut</code> 列表首尾卡片被边缘截断（已自动忽略不入表，仅作提醒）；<code>section_cut</code> PC 表格被截断（仅作提醒）；<code>value_masked</code> 余额隐藏为星号；<code>value_unread</code> 余额无法可靠读取（留空，触发复核）；<code>id_unmasked</code> 原图证件号未打码；<code>identity_corrected</code> 已按同人投票补全/纠偏；<code>identity_conflict</code> 与同人投票冲突（保留原样，触发复核）。
+              </td>
+            </tr>
+            <tr>
+              <td><code>status.needs_review</code><br />（是否需人工复核）</td>
+              <td><code>true</code> · <code>false</code></td>
+              <td>
+                统一人工复核开关：凡出现下述任一异常均为 <code>true</code>。页面本身失败（<code>query_failed</code> / <code>fetch_failed</code> / <code>no_record</code>）属于识别目标，不触发复核；边缘截断（<code>card_cut</code> / <code>section_cut</code>）仅保留在 <code>flags</code> 中作提醒，不触发复核。
+              </td>
+            </tr>
+            <tr>
+              <td><code>status.anomalies</code><br />（结构化异常列表）</td>
+              <td>
+                <code>skipped</code> · <code>unreadable</code> · <code>ocr_failed</code> · <code>partial_ocr</code> · <code>parse_error</code> · <code>unclassified</code> · <code>missing_required_fields</code> · <code>value_unread</code> · <code>identity_conflict</code>
+              </td>
+              <td>
+                每项为 <code>{"code": "...", "message": "..."}</code>，无异常时为 <code>[]</code>：<code>skipped</code> 小图跳过（短边 &lt; 300px）；<code>unreadable</code> 无法读取/预处理失败；<code>ocr_failed</code> 多次重试后 OCR 全失败；<code>partial_ocr</code> 部分分块 OCR 失败；<code>parse_error</code> 解析报错；<code>unclassified</code> 无法识别类型/布局不符；<code>missing_required_fields</code> 列表卡片或详情页补读后仍缺必填字段；<code>value_unread</code> 首页余额无法判定；<code>identity_conflict</code> 身份与同人投票冲突。
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <p class="footer-note">医保截图识别 HTTP API v1 · 业务对接参考文档</p>
+  </div>
+
+  <script>
+    document.querySelectorAll('.copy-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var el = document.getElementById(btn.getAttribute('data-copy'));
+        if (!el || !navigator.clipboard) return;
+        navigator.clipboard.writeText(el.textContent).then(function () {
+          var prev = btn.textContent;
+          btn.textContent = '已复制';
+          setTimeout(function () { btn.textContent = prev; }, 1200);
+        });
+      });
+    });
+  </script>
+</body>
+</html>
