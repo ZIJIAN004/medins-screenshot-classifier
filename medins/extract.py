@@ -209,6 +209,25 @@ def normalize_row(row: dict) -> dict:
 
 HOME_VALUE = re.compile(r"\*{2,}|-?\d[\d,]*(?:\.\d+)?|[—–-]+")
 HOME_STOP = re.compile(r"扫一扫|大字版|关爱|医保钱包\s*医保|##")
+HOME_ID_PAT = r"\d{3,6}[*＊]{4,}\d{3,4}[0-9Xx]?|\d{17}[0-9Xx]|\d{15}"
+HOME_ID_LINE = re.compile(rf"([\u4e00-\u9fff*＊]{{2,8}})[ \t]+({HOME_ID_PAT})(?!\d)")
+HOME_ID_ONLY = re.compile(rf"(?<!\d)({HOME_ID_PAT})(?!\d)")
+HOME_ID_BAD_NAMES = {"医保码", "电子凭证", "医保电子", "证件号码", "身份证号", "个人信息", "医疗保障", "国家医保", "参保信息", "姓名"}
+
+
+def home_identity(md: str) -> dict:
+    """Extract name and/or ID from the blue 医保码 card on App home pages (e.g. '彭**非 320********201X')."""
+    text = clean_md(md).replace("\\*", "*")
+    for m in HOME_ID_LINE.finditer(text):
+        name, raw_id = m.group(1), m.group(2)
+        if not any("\u4e00" <= c <= "\u9fff" for c in name) or name in HOME_ID_BAD_NAMES:
+            continue
+        return {"name": name, "id": raw_id, "id_last4": id_last4(raw_id)}
+    m = HOME_ID_ONLY.search(text)
+    if m:
+        raw_id = m.group(1)
+        return {"name": "", "id": raw_id, "id_last4": id_last4(raw_id)}
+    return {}
 
 
 def home_balance(md: str, dashes: dict | None) -> tuple[str, str, bool] | None:
@@ -295,6 +314,14 @@ def extract(md: str, prep, wm: dict | None = None) -> dict:
                         raw[0][label] = dash[col]
             conv = [{**r, **{c: v for c, v in dash.items() if v and not r.get(c)}} for r in (conv or [{}])]
         elif page_type == "app_home":
+            if not identity["name"] or not identity["id_last4"]:
+                for src in (home_identity(md), getattr(prep, "home_id_retry", None) or {}):
+                    identity["name"] = identity["name"] or src.get("name", "")
+                    identity["id"] = identity["id"] or src.get("id", "")
+                    identity["id_last4"] = identity["id_last4"] or src.get("id_last4", "")
+            if (identity["id"] and re.fullmatch(r"\d{15}|\d{17}[\dXx]", identity["id"])
+                    and "id_unmasked" not in status["flags"]):
+                status["flags"].append("id_unmasked")
             extra["参保地"] = region_after_title(md, "电子凭证", look=3)
             if raw or extra["参保地"]:
                 raw = [{"<地区选择器>": extra["参保地"], **(raw[0] if raw else {})}]

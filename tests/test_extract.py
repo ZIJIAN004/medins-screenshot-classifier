@@ -250,3 +250,22 @@ def test_long_or_card_pure_query_failed_keeps_failure():
         assert info["page_type"] == "app_query_failed"
         assert info["status"]["page"] == "query_failed"
         assert "未查询到参保信息" in info["status"]["detail"]
+
+
+def test_home_identity_extract_and_retry_fallback():
+    from medins.extract import home_identity
+    assert home_identity("国家医疗保障局监制\n\n彭\\*\\*非 320\\*\\*\\*\\*\\*\\*\\*\\*201X\n\n## 苏州...") == {
+        "name": "彭**非", "id": "320********201X", "id_last4": "201X"
+    }
+    assert home_identity("王\\* 320\\*\\*\\*\\*\\*\\*\\*\\*0492")["name"] == "王*"
+    assert home_identity("张三丰 11010119900101123X") == {"name": "张三丰", "id": "11010119900101123X", "id_last4": "123X"}
+    # Never treat cross-line label like "医保码\n320********201X" as a person's name, still extract id_last4
+    assert home_identity("医保码\n320********201X") == {"name": "", "id": "320********201X", "id_last4": "201X"}
+    assert home_identity("证件号码 320********201X") == {"name": "", "id": "320********201X", "id_last4": "201X"}
+    md = "国家医保服务平台\n\n医保电子凭证\n\n栖霞区\n\n医保钱包额度\n\n0.00\n\n职工医保个人账户余额\n\n0.00"
+    prep = SimpleNamespace(device="phone", form="short", pc_page="", card_cut={},
+                           home_id_retry={"name": "张三丰", "id": "11010119900101123X", "id_last4": "123X"})
+    info = extract(md, prep)
+    assert info["page_type"] == "app_home"
+    assert info["identity"]["name"] == "张三丰" and info["identity"]["id_last4"] == "123X"
+    assert "id_unmasked" in info["status"]["flags"]

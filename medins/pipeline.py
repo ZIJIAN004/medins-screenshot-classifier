@@ -30,7 +30,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .extract import (HEADERS, MAPPING, NO_RECORD, clean_md, detect_page, extract, flat, home_balance,
-                      is_record_card, pc_picker, region_after_title, vote_watermark)
+                      home_identity, is_record_card, pc_picker, region_after_title, vote_watermark)
 from ._md_rules import REGION, TITLE_PREFIX
 from .identity import apply_vote, fill_masked, person_vote
 from .mineru import MinerUAgent, MinerUError, MinerUStandard, load_token
@@ -375,6 +375,26 @@ class Runner:
                     candidates[key] = match[1]
         return {key: value for key, value in candidates.items() if key in missing and value and "*" not in value}
 
+    def _retry_home_identity(self, md, prep, png, filename):
+        """App home page whose blue 医保码 card name/ID was missed by whole-page Agent OCR -> crop card & read via standard API."""
+        hints = prep.get("dash_rows") or {}
+        if not hints.get("bounds"):
+            return {}
+        cur = extract(md, SimpleNamespace(**prep))["identity"]
+        if cur.get("name") and cur.get("id_last4"):
+            return {}
+        from PIL import Image
+        buffer = io.BytesIO()
+        with Image.open(io.BytesIO(png)) as image:
+            w, h = image.size
+            top = hints["bounds"][0]
+            if top < int(w * 0.20):
+                return {}
+            y0 = max(0, top - int(w * 0.32))
+            image.crop((0, y0, w, top)).save(buffer, "PNG", compress_level=1)
+        reply = self._std_many([(buffer.getvalue(), f"{filename}_home_id.png")])[0]
+        return home_identity(reply or "")
+
     def _retry_titles(self, mds, parts, filename):
         from .preprocess import without_title_bar
 
@@ -573,21 +593,27 @@ class Runner:
             n_parts, prep = 1, {**prep, "card_cut": {}}
             source["parts"] = 1
             used_std = False
-        if (self.std_model and not as_cards and prep["device"] == "phone" and prep["form"] == "short" and not prep.get("whole_png")
-                and len(parts) == 1 and failed < n_parts):
-            # a detail page read without one of its fixed fields -> the whole page once more through the standard API
+        if (self.std_model and not as_cards and prep["device"] == "phone" and prep["form"] == "short"
+                and failed < n_parts):
             view = {k: prep.get(k) for k in ("device", "form", "pc_page", "card_cut", "dash_rows", "value_dashes")}
             joined = "\n\n".join(mds)
             page = detect_page(joined, SimpleNamespace(**view))
-            if page in ("app_home", "app_insurance_query"):
-                amounts = self._retry_amounts(page, joined, prep, parts[0][3], img.file)
-                if amounts:
-                    prep = {**prep, "amount_retry": amounts}
+            whole_raw = prep.get("whole_png") or (parts[0][3] if len(parts) == 1 else None)
+            if page == "app_home" and whole_raw:
+                home_id = self._retry_home_identity(joined, view, whole_raw, img.file)
+                if home_id:
+                    prep = {**prep, "home_id_retry": home_id}
                     used_std = True
-            if page == "app_record_detail" and not fields_ok(joined, view, DETAIL_FIELDS):
-                md = self._std_many([(parts[0][3], f"{img.file}_page_std.png")])[0]
-                if md and fields_ok(md, view, DETAIL_FIELDS):
-                    mds, used_std = [md], True
+            if not prep.get("whole_png") and len(parts) == 1:
+                if page in ("app_home", "app_insurance_query"):
+                    amounts = self._retry_amounts(page, joined, prep, parts[0][3], img.file)
+                    if amounts:
+                        prep = {**prep, "amount_retry": amounts}
+                        used_std = True
+                if page == "app_record_detail" and not fields_ok(joined, view, DETAIL_FIELDS):
+                    md = self._std_many([(parts[0][3], f"{img.file}_page_std.png")])[0]
+                    if md and fields_ok(md, view, DETAIL_FIELDS):
+                        mds, used_std = [md], True
         if prep.get("title_png") and failed < n_parts:
             # 参保查询 / 查询失败 page whose area picker (white on the blue title bar) the whole page lost: OCR the bar
             joined = "\n\n".join(mds)
@@ -612,7 +638,7 @@ class Runner:
         mds, prep, parts, source = state["mds"], state["prep"], state["parts"], state["source"]
         as_cards, failed, used_std = state["as_cards"], state["failed"], state["used_std"]
         try:
-            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "watermark", "card_cut", "dash_rows", "value_dashes", "amount_retry", "pc_region")})
+            view = SimpleNamespace(**{k: prep.get(k) for k in ("device", "form", "pc_page", "watermark", "card_cut", "dash_rows", "value_dashes", "amount_retry", "home_id_retry", "pc_region")})
             if as_cards:
                 view.form = "card"  # record-list cards, read like the cards of a long screenshot
             if len(mds) > 1 and view.form in ("long", "card"):
