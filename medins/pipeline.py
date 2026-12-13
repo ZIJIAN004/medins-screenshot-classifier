@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from .extract import (HEADERS, MAPPING, NO_RECORD, clean_md, detect_page, extract, flat, home_balance,
                       is_record_card, pc_picker, region_after_title, vote_watermark)
 from ._md_rules import REGION, TITLE_PREFIX
-from .identity import apply_vote, person_vote
+from .identity import apply_vote, fill_masked, person_vote
 from .mineru import MinerUAgent, MinerUError, MinerUStandard, load_token
 
 WM_SAMPLES = 3
@@ -680,6 +680,12 @@ class Runner:
         voted, votes = person_vote(wm, ballots)
         for e, v in zip(pages, views):
             apply_vote(v, voted)
+            page_ident = e.get("identity") or {}
+            page_name = re.sub(r"\s", "", page_ident.get("name", ""))
+            page_last4 = re.sub(r"\s", "", page_ident.get("id_last4", ""))
+            if ((page_name and voted.get("name") and fill_masked(page_name, voted["name"]) is None)
+                    or (page_last4 and voted.get("id_last4") and fill_masked(page_last4, voted["id_last4"]) is None)):
+                v["flags"] = sorted(set(v["flags"]) | {"identity_conflict"})
             it = iter(v["personal_info"])
             for t in e["tables"]:
                 t["rows"] = [[row[h] for h in t["headers"]] for row in (next(it) for _ in t["rows"])]

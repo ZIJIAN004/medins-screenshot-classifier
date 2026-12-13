@@ -153,7 +153,35 @@ def score(gt_dir: Path, result: Path) -> tuple[dict, list]:
                     fields.add(h, "", v); T["fields"].add(h, "", v); cells_ok = False
                     errors.append({"image": img, "item": "cell", "row": None, "column": h, "kind": "extra", "gt": "", "pred": v})
         exact = pt_ok and st_ok and detail_ok and cells_ok
+        g_ident = g.get("identity") or {}
+        p_ident = p.get("identity") or {}
+        p_flags = set(p.get("status", {}).get("flags") or [])
+        g_flags = set(g.get("status", {}).get("flags") or [])
+        if "identity_conflict" in g_flags and "identity_conflict" not in p_flags:
+            exact = False
+            errors.append({"image": img, "item": "identity_conflict", "gt": True, "pred": False})
+        for k in KEYS:
+            gv = norm(g_ident.get(k, ""))
+            if gv:
+                pv = norm(p_ident.get(k, ""))
+                if pv != gv and "identity_conflict" not in p_flags:
+                    exact = False
+                    errors.append({"image": img, "item": f"identity.{k}", "gt": gv, "pred": pv})
         page["exact"] += exact; T["exact"] += exact
+
+    review_anomalies = Counter()
+    conflict_images = []
+    needs_review_count = 0
+    for p in res["persons"]:
+        for e in p["per_image"]:
+            st = e.get("status") or {}
+            if st.get("needs_review"):
+                needs_review_count += 1
+            if "identity_conflict" in (st.get("flags") or []):
+                conflict_images.append(e["image"])
+            for a in st.get("anomalies") or []:
+                if isinstance(a, dict) and a.get("code"):
+                    review_anomalies[a["code"]] += 1
 
     ident = {}
     for p in res["persons"]:
@@ -167,7 +195,9 @@ def score(gt_dir: Path, result: Path) -> tuple[dict, list]:
               "by_page_type": {pt: {"n": T["n"], "exact": T["exact"], **Fields.rates(T["fields"].total()),
                                     "fields": {h: Fields.rates(c)["accuracy"] for h, c in T["fields"].c.items()}}
                                for pt, T in by_type.items()},
-              "identity": ident}
+              "identity": ident,
+              "review": {"needs_review": needs_review_count, "identity_conflicts": conflict_images,
+                         "anomalies": dict(review_anomalies)}}
     return report, errors
 
 
@@ -196,6 +226,10 @@ def show(r: dict) -> None:
         tot.update(k for k in KEYS if d[k]["ok"]); tot["n"] += 1
         print(f"  {pid:10s} " + "  ".join(f"{k}:{'ok' if d[k]['ok'] else 'WRONG'}" for k in KEYS))
     print("  total     " + "  ".join(f"{k} {tot[k]}/{tot['n']}" for k in KEYS))
+    rev = r.get("review") or {}
+    print(f"\nreview: needs_review={rev.get('needs_review', 0)}  anomalies={rev.get('anomalies', {})}")
+    if rev.get("identity_conflicts"):
+        print("  identity_conflicts:", rev["identity_conflicts"])
 
 
 def main() -> int:

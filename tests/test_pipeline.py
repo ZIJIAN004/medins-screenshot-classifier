@@ -408,6 +408,59 @@ def test_split_card_with_query_failed_text_is_not_dropped():
     assert res["tables"][0]["rows"][1][9] == "乙公司"
 
 
+def test_app_home_page_identity_conflict_detected_without_voting(tmp_path):
+    from medins.score import score
+
+    # App home page has 罗*斐 / 9026 in entry["identity"], NOT in tables; batch watermark voted 马力博 / 1516
+    home_row = dict.fromkeys(HEADERS, "")
+    home_row.update({"参保地": "栖霞区", "医保账户余额": "****"})
+    home_entry = {
+        "image": "luo_home.jpg",
+        "source": {"page_type": "app_home"},
+        "status": {"page": "ok", "message": "", "detail": "", "process": "ok", "flags": ["value_masked"]},
+        "identity": {"name": "罗*斐", "phone": "", "id_last4": "9026"},
+        "tables": [{"name": "personal_info", "headers": HEADERS, "rows": [[home_row[h] for h in HEADERS]]}],
+        "raw": [],
+        "_id_shown": "410***********9026",
+    }
+    out = Runner()._person(PersonInput("default"), {"name": "马力博", "phone": "18200000000", "id_last4": "1516"}, [], [home_entry])
+    assert out["identity"]["name"] == "马力博"
+    assert "identity_conflict" in home_entry["status"]["flags"]
+    assert home_entry["status"]["needs_review"] is True
+
+    # score.py surfaces review.identity_conflicts and catches missing conflict flag when GT expects identity
+    gt_dir = tmp_path / "gt"
+    gt_dir.mkdir()
+    gt_doc = {
+        "person": "default",
+        "per_image": [{
+            "image": "luo_home.jpg",
+            "source": {"page_type": "app_home"},
+            "status": {"page": "ok", "detail": "", "flags": ["identity_conflict"]},
+            "identity": {"name": "罗*斐", "phone": "", "id_last4": "9026"},
+            "tables": home_entry["tables"],
+        }],
+    }
+    (gt_dir / "default.json").write_text(__import__("json").dumps(gt_doc, ensure_ascii=False), encoding="utf-8")
+    pred_path = tmp_path / "pred.json"
+    pred_path.write_text(__import__("json").dumps({"persons": [out]}, ensure_ascii=False), encoding="utf-8")
+    report, errors = score(gt_dir, pred_path)
+    assert report["review"]["needs_review"] == 1
+    assert report["review"]["identity_conflicts"] == ["luo_home.jpg"]
+    assert errors == []
+
+    # Same-person app_home (dropped star "罗斐" vs voted "罗宇斐") must NOT false-alarm conflict
+    same_entry = {
+        **home_entry,
+        "status": {"page": "ok", "message": "", "detail": "", "process": "ok", "flags": []},
+        "identity": {"name": "罗斐", "phone": "", "id_last4": "9026"},
+        "_id_shown": "410***********9026",
+    }
+    Runner()._person(PersonInput("p"), {"name": "罗宇斐", "phone": "", "id_last4": "9026"}, [], [same_entry])
+    assert "identity_conflict" not in same_entry["status"]["flags"]
+    assert same_entry["status"]["needs_review"] is False
+
+
 def test_multi_part_to_std_uses_batch(monkeypatch):
     runner = Runner(prep_workers=1, api_workers=2, std_model=None)
     runner.std_model = "vlm"
