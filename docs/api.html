@@ -729,7 +729,7 @@ for img in body["result"]["per_image"]:
             <tr>
               <td><code>result.per_image[]</code></td>
               <td>array</td>
-              <td>每张上传原图对应一个对象，<code>image_index</code> 从 1 开始，与上传顺序严格一致；<code>image</code> 为服务端生成的序号文件名。其中 <code>per_image[].identity</code> 保留该张截图自身正文识别出的原始身份（不被整批投票覆盖；未读到的字段留空，手机号始终为空），整批统一身份请读 <code>result.identity</code>。</td>
+              <td>每张上传原图对应一个对象，<code>image_index</code> 从 1 开始，与上传顺序严格一致；<code>image</code> 为服务端生成的序号文件名。其中 <code>per_image[].identity</code> 表示该图正文识别出的姓名和证件尾号（未读到的字段留空，手机号始终为空），整批统一身份请读 <code>result.identity</code>。</td>
             </tr>
             <tr>
               <td><code>per_image[].source</code></td>
