@@ -290,6 +290,25 @@ def test_single_image_skips_process_pool(monkeypatch):
     assert res["persons"][0]["per_image"][0]["status"]["process"] == "skipped"
 
 
+def test_conflicting_identity_is_flagged_not_overwritten():
+    pages = [page("罗*斐", "320***8888")]
+    out, rows = run_person("batch", {"name": "马力博", "phone": "", "id_last4": "1234"}, pages)
+    assert rows[0]["参保人员姓名"] == "罗*斐"
+    assert rows[0]["身份证号"] == "320***8888"
+    assert "identity_conflict" in pages[0]["status"]["flags"]
+    assert "identity_corrected" not in pages[0]["status"]["flags"]
+    assert pages[0]["status"]["needs_review"] is True
+
+
+def test_single_char_ocr_typo_still_corrects():
+    pages = [page("王沛王", "320***1284"), page("王沛壬", "320***1234")]
+    out, rows = run_person("batch", {"name": "王沛壬", "phone": "", "id_last4": "1234"}, pages)
+    assert rows[0]["参保人员姓名"] == "王沛壬"
+    assert rows[0]["身份证号"] == "320***1234"
+    assert "identity_corrected" in pages[0]["status"]["flags"]
+    assert "identity_conflict" not in pages[0]["status"]["flags"]
+
+
 def test_multi_part_to_std_uses_batch(monkeypatch):
     runner = Runner(prep_workers=1, api_workers=2, std_model=None)
     runner.std_model = "vlm"

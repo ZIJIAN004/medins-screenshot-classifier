@@ -21,12 +21,19 @@ KEYS = ("name", "phone", "id_last4")
 
 def fill_masked(shown: str, voted: str) -> str | None:
     """Keep the * positions of a shown value, take every other character from the voted one. IDs align at the tail
-    (voted = last 4); names need the same length. None = cannot be aligned."""
+    (voted = last 4); names need the same length. None = cannot be aligned or conflicts with voted identity."""
     if not shown or not voted:
         return shown
     if len(voted) == 4 and len(shown) >= 4 and re.fullmatch(r"[\dXx*]+", shown):
-        return shown[:-4] + "".join(a if a == "*" else b for a, b in zip(shown[-4:], voted))
+        tail = shown[-4:]
+        visible = [(a, b) for a, b in zip(tail, voted) if a != "*"]
+        if visible and sum(a.upper() == b.upper() for a, b in visible) < max(1, len(visible) - 1):
+            return None
+        return shown[:-4] + "".join(a if a == "*" else b for a, b in zip(tail, voted))
     if len(shown) != len(voted):
+        return None
+    visible = [(a, b) for a, b in zip(shown, voted) if a != "*"]
+    if visible and not any(a == b for a, b in visible):
         return None
     return "".join(a if a == "*" else b for a, b in zip(shown, voted))
 
